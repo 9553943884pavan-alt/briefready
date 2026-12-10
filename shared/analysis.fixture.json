@@ -1,0 +1,23 @@
+{
+  "analysisStatus": "complete",
+  "providerUsed": "groq",
+  "modelUsed": "openai/gpt-oss-120b",
+  "sourceText": "Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.",
+  "items": [
+    {"itemId":"i1","description":"Build a three-page website","category":"deliverable","status":"Confirmed","origin":"Source","reviewState":"Needs review","evidence":[{"quote":"three-page website","occurrence":0,"span":{"start":22,"end":40}}],"conflictsWith":[],"impact":null},
+    {"itemId":"i2","description":"Include a Home page","category":"deliverable","status":"Confirmed","origin":"Source","reviewState":"Needs review","evidence":[{"quote":"Home","occurrence":0,"span":{"start":46,"end":50}}],"conflictsWith":[],"impact":null},
+    {"itemId":"i3","description":"Include a Contact page","category":"deliverable","status":"Confirmed","origin":"Source","reviewState":"Needs review","evidence":[{"quote":"Contact","occurrence":0,"span":{"start":55,"end":62}}],"conflictsWith":[],"impact":null},
+    {"itemId":"i4","description":"Client plans to send the copy","category":"responsibility","status":"Confirmed","origin":"Source","reviewState":"Needs review","evidence":[{"quote":"I'll send the copy","occurrence":0,"span":{"start":81,"end":99}}],"conflictsWith":[],"impact":null},
+    {"itemId":"i5","description":"Visual direction is described as modern","category":"constraint","status":"Unclear","origin":"Source","reviewState":"Needs review","evidence":[{"quote":"modern","occurrence":0,"span":{"start":15,"end":21}}],"conflictsWith":[],"impact":"The design target could change."},
+    {"itemId":"i6","description":"Delivery is requested ASAP","category":"date","status":"Unclear","origin":"Source","reviewState":"Needs review","evidence":[{"quote":"ASAP","occurrence":0,"span":{"start":75,"end":79}}],"conflictsWith":[],"impact":"The delivery date cannot be committed yet."},
+    {"itemId":"i7","description":"Identity of the third page","category":"deliverable","status":"Missing","origin":"Source","reviewState":"Needs review","evidence":[],"conflictsWith":[],"impact":"The page checklist cannot name all three pages."}
+  ],
+  "questions": [
+    {"questionId":"q1","text":"Which page should be the third?","itemIds":["i7"],"impactArea":"deliverable","impactReason":"The full page checklist depends on this choice.","order":1},
+    {"questionId":"q2","text":"What design references show what you mean by modern?","itemIds":["i5"],"impactArea":"acceptance","impactReason":"The visual target is not yet defined.","order":2},
+    {"questionId":"q3","text":"What exact date do you need the website delivered?","itemIds":["i6"],"impactArea":"schedule","impactReason":"ASAP is not a delivery commitment.","order":3}
+  ],
+  "brief": {"rows": [{"itemId":"i1","text":"Build a three-page website","copyEligible":false},{"itemId":"i7","text":"Third page: To be confirmed","copyEligible":true}]},
+  "checklist": {"rows": [{"itemId":"i1","text":"Three-page website","copyEligible":false},{"itemId":"i7","text":"Third page: To be confirmed","copyEligible":true}]},
+  "validationWarnings": []
+}

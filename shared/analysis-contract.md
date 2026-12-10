@@ -1,0 +1,13 @@
+# BriefReady Stage 1 shared contract
+
+The approved [API contract](../backend/02-api-and-data-contract.md) remains authoritative. This file fixes the implementation shape for the parallel frontend and backend work. The checked-in [fixture](analysis.fixture.json) is **synthetic development data**, never a live AI result.
+
+`POST /analyze` accepts JSON `{ "requestText": string }`. It preserves that string exactly as `sourceText`; only a trimmed copy is checked for emptiness. Stage 1 always uses Groq, one structured call per attempt, model `openai/gpt-oss-120b`. `GET /health` returns `{ "status": "ok" }` without asserting provider access.
+
+The successful response has `analysisStatus` (`complete | partial`), `providerUsed`, `modelUsed`, `sourceText`, `items`, `questions`, `brief: { rows }`, `checklist: { rows }`, and `validationWarnings: string[]`. Each item has `itemId`, `description`, `category`, `status` (`Confirmed | Unclear | Missing`), `origin: "Source"`, `reviewState` (`Needs review | Evidence error` from API), `evidence: [{ quote, occurrence, span: { start, end } }]`, `conflictsWith: string[]`, and `impact: string | null`. The seven categories are `deliverable`, `feature`, `constraint`, `date`, `responsibility`, `acceptance`, `other`. Each question has `questionId`, `text`, `itemIds`, `impactArea`, `impactReason`, and one-based `order`. Initial view rows have `itemId`, `text`, `copyEligible`; browser projections replace these after review.
+
+Spans are zero-based, half-open Unicode code-point positions in the exact source. The browser must check `Array.from(sourceText).slice(start, end).join('') === quote` before presenting an evidence link. `occurrence` selects a literal occurrence of that same quote, counting from zero. Matching text alone does **not** prove the interpretation.
+
+The API never returns an accepted source claim. Source Confirmed items start `Needs review`. The browser may mark an unchanged, valid, individually inspected item `Accepted`; only that record may enter the source-backed copied section. Pending, demoted, invalid-evidence, Unclear, and Missing items cannot. A user edit creates a separate `editedBySourceId` draft row labeled `User edited — client confirmation needed`; a new row is `User added — client confirmation needed`. Unresolved material fields stay `To be confirmed` after a question is removed. The original source snapshot does not change during review.
+
+Errors use `{ "error": { "code": string, "message": string, "retryable": boolean, "retryAfterSeconds"?: number } }`. No raw request, key, or provider exception appears in the payload. The browser retains input and can offer a clearly labeled manual draft with no AI analysis.
