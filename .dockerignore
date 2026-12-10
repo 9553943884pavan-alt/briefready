@@ -1,0 +1,14 @@
+**
+!Dockerfile
+!backend/requirements.txt
+!backend/app/**
+!deploy/railway_app.py
+!frontend/index.html
+!frontend/package.json
+!frontend/package-lock.json
+!frontend/tsconfig.json
+!frontend/vite.config.ts
+!frontend/public/**
+!frontend/src/**
+**/.env*
+**/__pycache__/**

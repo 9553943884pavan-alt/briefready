@@ -103,7 +103,22 @@ async def analyze(payload: AnalysisRequest, request: Request) -> AnalysisRespons
             400, "INVALID_INPUT", "The request contains invalid Unicode."
         ) from None
 
-    output, token_limit_reached = await extract(
-        getattr(request.app.state, "groq", None), source
-    )
-    return validate_analysis(source, output, token_limit_reached=token_limit_reached)
+    gate = request.app.state.demo_gate
+    retry_after = await gate.acquire()
+    if retry_after is not None:
+        raise AnalysisError(
+            429,
+            "DEMO_BUSY",
+            "The public demo is busy. Try again shortly.",
+            retryable=True,
+            retry_after=retry_after,
+        )
+    try:
+        output, token_limit_reached = await extract(
+            getattr(request.app.state, "groq", None), source
+        )
+        return validate_analysis(
+            source, output, token_limit_reached=token_limit_reached
+        )
+    finally:
+        await gate.release()

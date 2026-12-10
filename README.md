@@ -4,6 +4,13 @@
 
 This repository contains the Round 1 planning record and the Round 2 implementation. The current registered team is **Team_Sharignan**; the submitted Round 1 PDF used the earlier team name **The_King**. The solo participant is Thunuguntla Venkata Pavan Kumar.
 
+## What the website does
+
+1. Paste one project request or try the clearly labeled synthetic example. The example uses the same live Groq analysis as a new request.
+2. **Evidence Map:** inspect the exact source wording for each proposed requirement and accept it individually only when it supports the claim.
+3. **Scope X-ray:** see missing, vague, or conflicting decisions and up to five editable client questions tied to their possible impact.
+4. **Safe Handoff:** edit the brief and checklist, compare changes with the source, then preview and copy the draft and questions separately. User edits and additions remain labeled as needing client confirmation.
+
 ## Local development setup
 
 Requirements: Python 3.12 and Node.js 24 or compatible current versions. Use a Groq **Free** API key for live analysis. Copy [`.env.example`](.env.example) to `backend/.env`, replace the placeholder value, and keep that file local. The key is read only by the Python backend. Never place it in frontend environment variables, source code, commits, screenshots, or shared logs.
@@ -35,6 +42,8 @@ React, Vite, TypeScript, and CSS form one responsive page. FastAPI and Pydantic 
 
 Only a valid, unchanged, individually inspected and accepted **Source Confirmed** item may appear in the source-backed portion of the copied brief. Pending source review and unresolved decisions remain separately labeled. Reviewer edits and additions retain **client confirmation needed** labels. Invalid evidence appears only as an unverified proposal and is excluded from the copied brief. The [implementation contract](shared/analysis-contract.md) fixes the API shape.
 
+The public demo uses one Docker service to serve the compiled frontend and API from the same HTTPS origin. `Dockerfile` and `deploy/railway_app.py` provide that build; `GET /health` checks service liveness. The backend has a small per-process limit of two concurrent analyses, eight attempts per minute, and 80 per day to protect the free quota. A restart resets those counters. This is not a distributed abuse barrier.
+
 ## Tests
 
 ```powershell
@@ -49,8 +58,16 @@ npm test
 npm run build
 ```
 
-See the [Stage 2 handoff](round-2/02-stage-2-handoff.md) for the latest observed results, known limits and the next gate. Stage 1 remains recorded in its [earlier handoff](round-2/01-stage-1-handoff.md).
+Stage 3 local checks passed **72 backend tests**, **15 frontend tests**, Ruff lint/format, Python dependency checks, and the TypeScript/Vite build. A live synthetic browser request returned a sanitized HTTP 502 on the first attempt and succeeded on the user-triggered retry. The original request stayed intact. Browser checks covered individual evidence acceptance, an edited page total, a user-added page, source comparison, exact copy invocation for both previews, and desktop/tablet/mobile layouts. These are bounded observations, not an accuracy claim.
+
+See the [Stage 2 handoff](round-2/02-stage-2-handoff.md) for the earlier core acceptance record. Stage 1 remains in its [earlier handoff](round-2/01-stage-1-handoff.md).
+
+## Known limits and next round
+
+The model can propose a misleading interpretation even when a quote matches. The user must review each source claim and confirm open decisions with the client. Groq free-tier rate limits, latency, and occasional invalid structured responses can interrupt analysis; a manual draft is available and clearly labeled as having no AI analysis. The website does not store sessions on the server. Use synthetic or redacted requests because the AI provider receives pasted text.
+
+Client-reply reconciliation, focused Hindi/mixed-language requests, and provenance-preserving PDF export are proposed for Round 3. They are not part of this Round 2 implementation.
 
 ## Contribution and reuse
 
-This is a solo participant project. Codex subagents assisted with implementation and verification under the participant's direction. The code uses the open-source libraries named in each package manifest; the Round 1 research and PDF source are preserved under `research/`, `product/`, `architecture/`, and `submission/`. No external code repository or dataset has been copied into the runtime application.
+This is a solo participant project. Codex subagents assisted with implementation, UI refinement, documentation, and verification under the participant's direction. The code uses the open-source libraries named in each package manifest. No external code repository or dataset has been copied into the runtime application. The public release preserves selected development milestones and dates while using the participant's GitHub no-reply address for commit contact metadata.

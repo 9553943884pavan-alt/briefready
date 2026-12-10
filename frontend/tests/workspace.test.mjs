@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
-import { readAnalysis, validEvidence } from '../src/analysis.ts';
+import { analysisEndpoint, readAnalysis, validEvidence } from '../src/analysis.ts';
 import { applyTextareaChange, replaceTextareaRange } from '../src/requestText.ts';
 import { copyDraft, copyQuestions, initialState, reducer, sourceSegments } from '../src/workspace.ts';
 
@@ -198,4 +198,9 @@ test('demoting an edited claim keeps its replacement labeled and avoids a duplic
   assert.equal(state.session.demoted.has('i2'), true);
   assert.match(copyDraft(state.session), /Include a landing page \(User edited — client confirmation needed\)/);
   assert.doesNotMatch(copyDraft(state.session), /Include a Home page/);
+});
+
+ test('analysis endpoint supports local proxy and configured backend origins', () => {
+  assert.equal(analysisEndpoint(undefined), '/analyze');
+  assert.equal(analysisEndpoint('  https://api.example.com/  '), 'https://api.example.com/analyze');
 });

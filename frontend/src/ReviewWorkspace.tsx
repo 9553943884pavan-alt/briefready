@@ -65,6 +65,7 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
             : <Fragment key={start}>{text}</Fragment>;
         })}</div>
       </div>
+      {!selection && <div className="source-guide"><span className="guide-icon" aria-hidden="true">↗</span><p><strong>Keep the original in view</strong><br />Choose a quote to compare it with the request before accepting.</p></div>}
       {selectedItem && selectedEvidence && <div className="source-context">
         <div className="eyebrow" id="selected-source-label">Selected wording for {selectedItem.description}</div>
         {selectedConfirmed && <p>{edited ? 'This statement has edited draft wording. Revert that edit before accepting the original source claim.' : accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim? A matching quote alone does not establish its meaning.'}</p>}
@@ -112,7 +113,7 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
   const relatedItems = session.analysis?.items.filter((other) => item.conflictsWith.includes(other.itemId)) ?? [];
   const selected = session.selection?.itemId === item.itemId;
   const dismissed = session.dismissed.has(item.itemId);
-  return <article className={`record${selected ? ' selected' : ''}`} id={rowId(item.itemId)} tabIndex={-1}>
+  return <article className={`record status-${status.toLowerCase()}${selected ? ' selected' : ''}`} id={rowId(item.itemId)} tabIndex={-1}>
     <div className="record-meta">
       <span className={`tag ${status.toLowerCase()}`}>{confirmed ? (edited ? 'User edited' : accepted ? 'Accepted source requirement' : 'Pending source review') : status}</span>
       <span className="subtle">{CATEGORIES[item.category]}</span>
@@ -142,7 +143,7 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
 
 function QuestionQueue({ session, dispatch }: { session: Session; dispatch: Dispatch<Action> }) {
   const questions = activeQuestions(session);
-  return <section className="panel review-section" aria-labelledby="questions">
+  return <section className="panel review-section questions-section" aria-labelledby="questions">
     <div className="panel-heading"><h2 id="questions" tabIndex={-1}>Client questions</h2><span className="count">{questions.length}</span></div>
     <p className="subtle">Edit or reorder these questions. Removing one does not resolve its linked decision.</p>
     {questions.length === 0 && <p className="subtle">No client questions are queued.</p>}
@@ -183,7 +184,7 @@ function DraftSection({ session, dispatch }: { session: Session; dispatch: Dispa
     dispatch({ type: 'editorOpen', editor });
   }
 
-  return <section className="panel review-section" aria-labelledby="draft">
+  return <section className="panel review-section draft-section" aria-labelledby="draft">
     <div className="panel-heading"><h2 id="draft" tabIndex={-1}>Draft &amp; checklist</h2></div>
     <div className="draft-group">
       <h3>Accepted source-backed scope</h3>
@@ -265,7 +266,7 @@ function Handoff({ session, copy, dispatch }: { session: Session; copy: Workspac
   const current = copy && copy.text === (copy.kind === 'draft' ? draftText : questionText) ? copy : null;
   return <section className="panel review-section handoff" aria-labelledby="handoff">
     <div className="panel-heading"><h2 id="handoff" tabIndex={-1}>Safe handoff</h2></div>
-    <p className="subtle">Preview what you’ll copy, including open decisions and user wording.</p>
+    <p className="subtle">Your final check: preview the exact text, including open decisions and your own wording, before copying.</p>
     <button className="button primary" aria-expanded={session.preview} aria-controls="exact-preview" onClick={() => {
       dispatch({ type: 'preview', show: !session.preview });
       if (!session.preview) requestAnimationFrame(() => jumpTo('draft-preview-label'));
@@ -304,8 +305,9 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
   const pendingCount = confirmed.filter((item) => !session.accepted.has(item.itemId) && !session.editedBySourceId.has(item.itemId)).length;
   return <main className="page-inner workspace">
     <div className="workspace-intro">
+      <span className="intro-kicker">YOUR REVIEW WORKSPACE</span>
       <h1 ref={headingRef} tabIndex={-1}>{analysis ? 'Review your project brief' : 'Manual draft'}</h1>
-      {analysis ? <p className="subtle">Analyzed with {analysis.providerUsed.toLowerCase() === 'groq' ? 'Groq' : analysis.providerUsed} <span aria-hidden="true">·</span> {analysis.modelUsed}</p>
+      {analysis ? <p className="subtle">Inspect each claim, resolve open decisions, then prepare your handoff.</p>
         : <p className="subtle">No AI analysis performed. Add your own draft wording below.</p>}
     </div>
     <nav className="workspace-nav" aria-label="Review sections">
@@ -313,7 +315,7 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
       {analysis && <><JumpLink id="evidence-map">Evidence Map</JumpLink><JumpLink id="scope-xray">Scope X-ray</JumpLink><JumpLink id="questions">Questions</JumpLink></>}
       <JumpLink id="draft">Draft &amp; checklist</JumpLink><JumpLink id="handoff">Safe handoff</JumpLink>
     </nav>
-    {analysis && <p className="review-progress" role="status"><strong>Next:</strong> {pendingCount ? `Inspect ${pendingCount} source ${pendingCount === 1 ? 'claim' : 'claims'}` : 'Review open decisions and handoff'} <span aria-hidden="true">·</span> {gaps.length} open {gaps.length === 1 ? 'decision' : 'decisions'}</p>}
+    {analysis && <div className="review-progress" role="status"><div><span className="progress-label">YOUR NEXT STEP</span><strong>{pendingCount ? `Inspect ${pendingCount} source ${pendingCount === 1 ? 'claim' : 'claims'}` : 'Review open decisions and handoff'}</strong></div><div className="progress-metrics"><span><b>{session.accepted.size}</b> accepted</span><span><b>{gaps.length}</b> open {gaps.length === 1 ? 'decision' : 'decisions'}</span></div></div>}
     <div className="workspace-grid">
       <SourcePane session={session} dispatch={dispatch} />
       <div className="review-stack">
@@ -323,13 +325,13 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
             <p>Review the results below and check the original wording before copying.</p>
             {analysis.validationWarnings.length > 0 && <ul>{analysis.validationWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
           </div>}
-          <section className="panel review-section" aria-labelledby="evidence-map">
+          <section className="panel review-section evidence-section" aria-labelledby="evidence-map">
             <div className="panel-heading"><h2 id="evidence-map" tabIndex={-1}>Evidence Map</h2><span className="count">{confirmed.length}</span></div>
-            <p className="subtle">Inspect the source wording before accepting a proposed requirement.</p>
+            <p className="subtle">Start here: inspect the original wording, then accept a supported claim or demote it to unclear.</p>
             {!confirmed.length && <p className="empty">No confirmed requirements are proposed.</p>}
             <div className="record-stack">{confirmed.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
           </section>
-          <section className="panel review-section" aria-labelledby="scope-xray">
+          <section className="panel review-section scope-section" aria-labelledby="scope-xray">
             <div className="panel-heading"><h2 id="scope-xray" tabIndex={-1}>Scope X-ray</h2><span className="count">{gaps.length}</span></div>
             <p className="subtle">See where unclear or missing details could change the work.</p>
             {!gaps.length && <p className="empty">No unclear or missing decisions are listed.</p>}

@@ -155,11 +155,16 @@ export function readAnalysis(payload: unknown, sourceText: string): Analysis {
   };
 }
 
+export function analysisEndpoint(baseUrl: string | undefined): string {
+  return `${(baseUrl ?? '').trim().replace(/\/+$/, '')}/analyze`;
+}
+
 export async function analyzeRequest(requestText: string): Promise<Analysis> {
-  const signal = AbortSignal.timeout(50_000);
+  // Allow the free backend to wake before its bounded provider request starts.
+  const signal = AbortSignal.timeout(95_000);
   let response: Response;
   try {
-    response = await fetch('/analyze', {
+    response = await fetch(analysisEndpoint(import.meta.env?.VITE_API_BASE_URL), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ requestText }), signal,
     });

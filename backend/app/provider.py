@@ -20,6 +20,7 @@ from groq import (
     RateLimitError,
 )
 
+from .demo_gate import DemoGate
 from .errors import AnalysisError, InvalidStructuredResponse
 from .schemas import ModelEnvelope
 
@@ -118,6 +119,7 @@ async def groq_lifespan(app: FastAPI) -> AsyncIterator[None]:
         key = dotenv_values(ENV_FILE, interpolate=False).get("GROQ_API_KEY")
     key = (key or "").strip()
     app.state.groq = None
+    app.state.demo_gate = DemoGate()
     if not key or key == "replace_with_your_groq_free_key":
         yield
         return

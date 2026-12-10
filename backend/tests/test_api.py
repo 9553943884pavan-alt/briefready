@@ -7,6 +7,7 @@ import pytest
 from groq import AsyncGroq
 
 from app import provider
+from app.demo_gate import DemoGate
 from app.main import app
 
 PLACEHOLDER = "replace_with_your_groq_free_key"
@@ -1252,3 +1253,22 @@ def test_copy_owner_is_not_a_page_total_conflict(fake_groq) -> None:
     result = response.json()
     assert result["items"][0]["status"] == "Confirmed"
     assert result["items"][0]["reviewState"] == "Needs review"
+
+
+def test_demo_budget_rejects_before_provider_call(monkeypatch, fake_groq) -> None:
+    requests = fake_groq(lambda _: completion({"items": [], "questions": []}))
+
+    async def busy(_self: DemoGate) -> int:
+        return 11
+
+    monkeypatch.setattr(DemoGate, "acquire", busy)
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == 429
+    assert response.json()["error"] == {
+        "code": "DEMO_BUSY",
+        "message": "The public demo is busy. Try again shortly.",
+        "retryable": True,
+        "retryAfterSeconds": 11,
+    }
+    assert response.headers["Retry-After"] == "11"
+    assert requests == []

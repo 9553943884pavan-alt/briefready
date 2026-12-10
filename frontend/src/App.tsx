@@ -42,9 +42,8 @@ export function App() {
     requestAnimationFrame(() => field.setSelectionRange(caret, caret));
   }
 
-  async function analyze(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!valid || inFlight.current) return;
+  async function runAnalysis(input: string) {
+    if (!input.trim() || Array.from(input).length > MAX_REQUEST_POINTS || inFlight.current) return;
     const request = state.request;
     const retry = request.phase === 'error';
     if (retry && (state.retryUsed || !request.error.retryable || request.retryAt > Date.now())) return;
@@ -52,7 +51,7 @@ export function App() {
     dispatch({ type: 'start', retry });
     setRetryReady(false);
     try {
-      const analysis = await analyzeRequest(state.input);
+      const analysis = await analyzeRequest(input);
       dispatch({ type: 'success', analysis });
     } catch (failure) {
       const error = failure as AnalysisError;
@@ -60,6 +59,11 @@ export function App() {
     } finally {
       inFlight.current = false;
     }
+  }
+
+  function analyze(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    void runAnalysis(state.input);
   }
 
   function newRequest() {
@@ -86,12 +90,13 @@ export function App() {
       {!state.session ? (
         <main className="entry page-inner">
           <div className="entry-intro">
+            <span className="intro-kicker"><span aria-hidden="true">✦</span> Clarity before commitment</span>
             <h1>Turn a rough request into a reviewable project brief.</h1>
-            <p>Check what the client actually asked for, flag open decisions, and prepare a draft and follow-up questions.</p>
+            <p>Turn an email or message into a draft grounded in the client’s words. Review the evidence, uncover gaps, and leave with a clearer next step.</p>
           </div>
           <form className="panel entry-form" onSubmit={analyze} aria-busy={busy}>
             <div className="entry-label">
-              <label htmlFor="request-text">Paste one client request</label>
+              <div><span className="form-step">01 / YOUR REQUEST</span><label htmlFor="request-text">Paste one client request</label></div>
               {state.synthetic && <span className="tag neutral">Synthetic example</span>}
             </div>
             <textarea id="request-text" ref={inputRef} rows={8} value={textareaValue(state.input)} readOnly={busy}
@@ -119,12 +124,19 @@ export function App() {
                 <button type="button" className="button secondary" disabled={busy} onClick={() => {
                   if (state.input && !state.synthetic && !window.confirm('Replace your current text with a synthetic example?')) return;
                   dispatch({ type: 'input', input: synthetic, synthetic: true });
-                  inputRef.current?.focus();
-                }}>Load synthetic example</button>
+                  void runAnalysis(synthetic);
+                }}>Try a synthetic example <span aria-hidden="true">↗</span></button>
               )}
             </div>
+            {busy && <p className="loading-note" role="status">Keeping your request safe while the analysis runs. A free demo service may take a minute to wake.</p>}
+            <p className="example-note">The example is fictional and uses the same live AI analysis.</p>
             <p id="request-privacy" className="privacy">Analysis sends the request to Groq. Remove confidential details and personal data before submitting.</p>
           </form>
+          <section className="entry-features" aria-label="How BriefReady helps">
+            <article><span>01</span><h2>Evidence Map</h2><p>Trace proposed requirements back to the exact words.</p></article>
+            <article><span>02</span><h2>Scope X-ray</h2><p>Spot unclear details and decisions that could change the work.</p></article>
+            <article><span>03</span><h2>Safe Handoff</h2><p>Review your draft and questions before sharing them.</p></article>
+          </section>
           <p className="sr-only" role="status">{busy ? 'Analyzing your request.' : ''}</p>
         </main>
       ) : (
