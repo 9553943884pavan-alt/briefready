@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BriefReady | Round 2 Build Report</title>
+<style>
+@page{size:A4;margin:0}
+:root{--paper:#faf8f2;--ink:#172723;--muted:#415a54;--teal:#085648;--rule:#baccc3;--pale:#e8f2eb;--gold:#f5ead4}
+*{box-sizing:border-box}
+body{margin:0;background:#e6e9e6;color:var(--ink);font:11.1pt/1.44 "Segoe UI",Arial,sans-serif;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.sheet{width:210mm;height:297mm;padding:13mm 16mm 16mm;background:var(--paper);margin:8mm auto;position:relative;break-after:page}
+.sheet:last-child{break-after:auto}
+header,footer{display:flex;justify-content:space-between;align-items:center;gap:4mm}
+header{border-bottom:1px solid var(--rule);padding-bottom:3mm;font-size:9pt;color:var(--teal)}
+.wordmark{font:700 15pt Georgia,serif;letter-spacing:-.03em}
+.eyebrow,.kicker{font-size:8.3pt;font-weight:750;letter-spacing:.1em;text-transform:uppercase}
+.kicker{color:var(--teal);margin:0 0 2.3mm}
+footer{position:absolute;bottom:10mm;left:16mm;right:16mm;padding-top:2.3mm;border-top:1px solid var(--rule);font-size:8pt;color:var(--muted)}
+h1,h2{font-family:Georgia,"Times New Roman",serif;letter-spacing:-.035em;margin:0;color:#16352d;font-weight:700}
+h1{font-size:42pt;line-height:1.02}
+h2{font-size:29pt;line-height:1.08}
+h3{font-size:12.3pt;line-height:1.2;margin:0 0 1.6mm;color:#16352d}
+p{margin:0 0 2.6mm}
+p:last-child,li:last-child{margin-bottom:0}
+.hero{margin:8.5mm 0 5mm}
+.heading{margin:8.5mm 0 5mm}
+.lead{font-size:12.5pt;color:var(--muted);max-width:166mm;margin-top:3.5mm}
+.grid{display:grid;gap:4mm}
+.two{grid-template-columns:1fr 1fr}
+.three{grid-template-columns:repeat(3,1fr)}
+.block{margin-top:4.7mm}
+.card,.callout{border:1px solid var(--rule);border-radius:2.5mm;padding:3.4mm 4mm;background:#fffdf8}
+.card p,.callout p{font-size:10.25pt}
+.callout{background:var(--pale)}
+.warning{background:var(--gold);border-color:#d8c399}
+.cover-meta{padding:3.1mm 0;border-top:1px solid var(--rule);border-bottom:1px solid var(--rule);display:grid;grid-template-columns:1fr 1.5fr;gap:4mm;margin:5mm 0;font-size:11pt}
+.cover-meta strong{display:block;font-size:8pt;color:var(--teal);text-transform:uppercase;letter-spacing:.08em;margin-bottom:.7mm}
+.plain-note{font-size:9.4pt;color:var(--muted)}
+figure{margin:0}
+figcaption{font-size:8.9pt;line-height:1.35;color:var(--muted);margin-top:1.8mm}
+.image-frame{border:1px solid var(--rule);border-radius:2.5mm;overflow:hidden;background:#f5f4ee}
+.image-frame img{display:block;width:100%;height:auto}
+.crop{position:relative}
+.crop img{position:absolute}
+.entry img{position:static}
+.desktop{height:101mm}
+.desktop img{width:100%;top:0}
+.mobile{height:101mm}
+.mobile img{width:100%;top:-17mm}
+.comparison-pair{grid-template-columns:0.84fr 1.16fr;gap:3mm}
+.comparison,.preview{height:72mm}
+.comparison img{width:213mm;left:-134mm;top:-298mm}
+.preview img{width:145mm;left:-38mm;top:-290mm}
+.evidence-pair{grid-template-columns:2.22fr 1fr;align-items:start}
+blockquote{font:13.2pt/1.34 Georgia,serif;margin:0;padding:3.2mm 4mm;border-left:2px solid var(--teal);background:white}
+table{border-collapse:collapse;width:100%;font-size:9.55pt;line-height:1.31}
+th,td{text-align:left;vertical-align:top;border-bottom:1px solid #d5e0d8;padding:2mm 2.1mm}
+thead th{color:var(--teal);font-size:8.3pt;text-transform:uppercase;letter-spacing:.045em;background:var(--pale)}
+tbody th{white-space:nowrap;color:var(--teal)}
+.logic{display:grid;grid-template-columns:repeat(4,1fr);gap:3mm;margin-top:4mm}
+.logic .card{padding:3mm}
+.logic strong{display:block;color:var(--teal);font-size:10.2pt;margin-bottom:1.2mm}
+.logic p{font-size:9.15pt}
+.stat{background:var(--pale);padding:3.4mm 4mm;border-top:2px solid #387967}
+.stat strong{display:block;font:700 23pt/1.05 Georgia,serif;color:var(--teal)}
+.stat span{display:block;margin-top:1mm;font-size:9.5pt}
+.refs{font-size:9.5pt;line-height:1.4}
+a{color:#075d4c;text-underline-offset:.15em}
+.plan{display:grid;grid-template-columns:38mm 1fr;gap:3.5mm;padding:3.5mm 0;border-bottom:1px solid var(--rule)}
+.plan p{font-size:10.2pt;margin-bottom:1mm}
+.plan h3{margin:0}
+@media print{body{background:var(--paper)}.sheet{margin:0}}
+@media screen and (max-width:800px){.sheet{margin:0}}
+</style>
+</head>
+<body>
+<section class="sheet">
+  <header><span class="wordmark">BriefReady</span><span class="eyebrow">TryHackingMe · Round 2 | The Build</span></header>
+  <div class="hero">
+    <p class="kicker">A source-aware project brief</p>
+    <h1>Clarity before<br>commitment.</h1>
+    <p class="lead">BriefReady turns one client message into a reviewable project brief. Builders can trace each proposed requirement to the original wording, clarify decisions that could change the work, and copy a draft that preserves who said what.</p>
+  </div>
+  <div class="cover-meta">
+    <div><strong>Registered team</strong>Team_Sharignan</div>
+    <div><strong>Solo participant and team leader</strong>Thunuguntla Venkata Pavan Kumar</div>
+  </div>
+  <figure>
+    <div class="image-frame crop entry"><img src="../round-2/stage3-entry-desktop-final.png" alt="BriefReady desktop entry with a request text box and Analyze request and Try a synthetic example actions."></div>
+    <figcaption>Actual Round 2 app running locally. The synthetic example follows the same live Groq analysis path as a newly pasted request.</figcaption>
+  </figure>
+  <aside class="callout warning block">
+    <h3>Draft · Local verification</h3>
+    <p>The end-to-end workflow has been verified locally with live AI. Public website deployment and signed-out source repository access are pending verification.</p>
+  </aside>
+  <footer><span>Build report · 10 December 2026</span><span>1 / 6</span></footer>
+</section>
+
+<section class="sheet">
+  <header><span class="wordmark">BriefReady</span><span class="eyebrow">Product workflow</span></header>
+  <div class="heading">
+    <p class="kicker">Evidence Map and Scope X-ray</p>
+    <h2>Review the request before<br>agreeing the scope.</h2>
+    <p class="lead">Freelancers, designers, developers and small teams can review an email or chat message before estimating work or making a commitment.</p>
+  </div>
+  <blockquote>“Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.”</blockquote>
+  <div class="grid two block">
+    <article class="card">
+      <h3>Evidence Map</h3>
+      <p>Open a candidate such as “Three-page website” to highlight the exact source words. Accept it after reading the surrounding text, or demote it to Unclear. A matching phrase still requires a judgment about meaning.</p>
+    </article>
+    <article class="card">
+      <h3>Scope X-ray</h3>
+      <p>See why the unnamed third page, “modern” and “ASAP” are open decisions. Review up to five linked questions in impact order. Editing, moving or removing a question leaves its underlying decision open.</p>
+    </article>
+  </div>
+  <div class="grid evidence-pair block">
+    <figure>
+      <div class="image-frame crop desktop"><img src="../round-2/stage3-workspace-desktop-final.png" alt="Desktop review workspace with the original request, Evidence Map and Scope X-ray visible side by side."></div>
+      <figcaption>Desktop review. The original request, candidate claims and the effects of open decisions are visible together.</figcaption>
+    </figure>
+    <figure>
+      <div class="image-frame crop mobile"><img src="../round-2/stage3-mobile-evidence-final.png" alt="Mobile original request with three-page website highlighted and acceptance and demotion controls below it."></div>
+      <figcaption>Mobile source inspection. The selected wording and review actions stay together.</figcaption>
+    </figure>
+  </div>
+  <footer><span>Local app screenshots · Synthetic request</span><span>2 / 6</span></footer>
+</section>
+
+<section class="sheet">
+  <header><span class="wordmark">BriefReady</span><span class="eyebrow">Review and copy</span></header>
+  <div class="heading">
+    <p class="kicker">Safe Handoff</p>
+    <h2>Keep the origin of each edit.</h2>
+    <p class="lead">The browser builds the brief and checklist from the reviewed records. It shows accepted facts, pending source review, open decisions and reviewer wording in separate sections.</p>
+  </div>
+  <figure>
+    <div class="grid comparison-pair">
+      <div class="image-frame crop comparison"><img src="../round-2/stage3-handoff-desktop-final.png" alt="Draft comparison showing an AI-proposed three-page website, the exact client wording, the reviewer edit to five pages, and an added About page."></div>
+      <div class="image-frame crop preview"><img src="../round-2/stage3-handoff-desktop-final.png" alt="Safe Handoff previews with separate copy buttons for the brief and checklist and the client questions."></div>
+    </div>
+    <figcaption>Actual Stage 3 local review after live analysis. The comparison shows the five-page edit and About-page addition. Both are reviewer wording, and the third page remains open.</figcaption>
+  </figure>
+  <aside class="callout block"><p>Editing an accepted claim removes its source-backed eligibility. The draft labels it <strong>User edited</strong> or <strong>User added</strong> and marks it as needing client confirmation. The original quote stays available for comparison. The user previews and copies the edited brief and checklist or the client questions separately.</p></aside>
+  <h3 class="block">Completed core workflow · Local acceptance</h3>
+  <table>
+    <thead><tr><th scope="col">ID</th><th scope="col">What the build does</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">F1</th><td>Accept one plain-text request, run live analysis and retain the original wording.</td></tr>
+      <tr><th scope="row">F2</th><td>Propose individual deliverables, responsibilities, dates and constraints.</td></tr>
+      <tr><th scope="row">F3</th><td>Label candidates Confirmed, Unclear or Missing. Surface invalid evidence separately.</td></tr>
+      <tr><th scope="row">F4</th><td>Highlight exact source evidence and require individual inspection and acceptance.</td></tr>
+      <tr><th scope="row">F5</th><td>Show up to five linked questions with edit, reorder and remove controls.</td></tr>
+      <tr><th scope="row">F6</th><td>Assemble a draft and checklist, with unresolved decisions marked To be confirmed.</td></tr>
+      <tr><th scope="row">F7</th><td>Label reviewer edits and additions, and preserve the comparison with source wording.</td></tr>
+      <tr><th scope="row">F8</th><td>Preview and copy two outputs, with selectable text available if copying fails.</td></tr>
+    </tbody>
+  </table>
+  <footer><span>Completed features · Single-request workflow</span><span>3 / 6</span></footer>
+</section>
+
+<section class="sheet">
+  <header><span class="wordmark">BriefReady</span><span class="eyebrow">Architecture and safeguards</span></header>
+  <div class="heading">
+    <p class="kicker">Technical implementation</p>
+    <h2>One model call, followed by<br>checks and human review.</h2>
+    <p class="lead">The AI proposes records. Server rules check their structure and evidence. The reviewer decides whether the quoted wording actually supports each statement.</p>
+  </div>
+  <div class="logic" aria-label="Request to copy architecture">
+    <article class="card"><strong>1. Browser</strong><p>Submit only the pasted request through <code>POST /analyze</code>.</p></article>
+    <article class="card"><strong>2. API and Groq</strong><p>Make one structured model call per normal attempt.</p></article>
+    <article class="card"><strong>3. Checks</strong><p>Validate fields, cross-references and exact source spans.</p></article>
+    <article class="card"><strong>4. Review and copy</strong><p>Inspect, accept or demote, edit and assemble the copy previews.</p></article>
+  </div>
+  <h3 class="block">Technology and assets used</h3>
+  <table>
+    <thead><tr><th scope="col">Layer</th><th scope="col">Implementation</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Frontend</th><td>React and TypeScript, built by Vite. Plain CSS and native controls. Review state lives in the current browser session.</td></tr>
+      <tr><th scope="row">Backend</th><td>Python, FastAPI, Pydantic, Uvicorn and python-dotenv. The API provides <code>POST /analyze</code> and <code>GET /health</code> for process liveness.</td></tr>
+      <tr><th scope="row">Model and service</th><td>Groq SDK and hosted GPT-OSS 120B (<code>openai/gpt-oss-120b</code>) using strict structured output. Groq is the active provider. Gemini remains disabled.</td></tr>
+      <tr><th scope="row">Data and reuse</th><td>Project-authored synthetic examples and fixtures for testing. Open-source libraries, an original CSS interface and a project favicon. No external dataset, model training, copied runtime template or database.</td></tr>
+      <tr><th scope="row">Hosting status</th><td>Railway Free is the selected deployment target. Public HTTPS, cold-start performance and live analysis from the hosted frontend still require verification.</td></tr>
+    </tbody>
+  </table>
+  <div class="grid two block">
+    <article class="card">
+      <h3>Reliability</h3>
+      <p>Input and request-body bounds, a provider timeout and a small per-process request budget protect the demo. Failed analysis keeps the original and offers manual drafting. Partial results can retain usable records, while invalid evidence stays outside source-backed copy.</p>
+    </article>
+    <article class="card">
+      <h3>Privacy and oversight</h3>
+      <p>The provider key stays on the server. Analysis sends the pasted text to Groq, so the app asks users to remove sensitive details. The app stores no project history. Provider retention follows Groq's published terms. Reviewers control which eligible claims enter source-backed copy.</p>
+    </article>
+  </div>
+  <footer><span>Implementation verified locally · Public deployment pending</span><span>4 / 6</span></footer>
+</section>
+
+<section class="sheet">
+  <header><span class="wordmark">BriefReady</span><span class="eyebrow">Verification</span></header>
+  <div class="heading">
+    <p class="kicker">Observed build results · 10 December 2026</p>
+    <h2>What passed and<br>what needs more evidence.</h2>
+    <p class="lead">Automated regressions, live synthetic probes and browser checks tested different parts of the workflow.</p>
+  </div>
+  <div class="grid three">
+    <div class="stat"><strong>72</strong><span>Backend tests passed</span></div>
+    <div class="stat"><strong>15</strong><span>Frontend tests passed</span></div>
+    <div class="stat"><strong>Pass</strong><span>Ruff lint and format, Python dependency check, TypeScript and Vite build</span></div>
+  </div>
+  <h3 class="block">Live Groq probes during local core acceptance</h3>
+  <table>
+    <thead><tr><th scope="col">Synthetic case</th><th scope="col">Observed result</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Clear request</th><td>HTTP 200, complete. Seven proposed Confirmed records, two Missing decisions and two questions.</td></tr>
+      <tr><th scope="row">Vague and incomplete</th><td>HTTP 200, complete. Four proposed Confirmed records, two Unclear items, one Missing decision and three questions.</td></tr>
+      <tr><th scope="row">Conflicting totals</th><td>HTTP 200, partial. Two conflicting page totals for the same site were linked as Unclear, with two questions.</td></tr>
+    </tbody>
+  </table>
+  <div class="grid two block">
+    <article class="card">
+      <h3>Browser checks</h3>
+      <p>Local browser automation exercised analysis, exact highlighting, individual accept/demote, question edits, draft edits, comparison, and both copy actions. Desktop, tablet and mobile widths of 1440, 820 and 390 pixels were checked in the core acceptance run.</p>
+    </article>
+    <article class="card">
+      <h3>Recovery checks</h3>
+      <p>A Stage 3 live request succeeded on a user-initiated retry after a first-attempt HTTP 502. A simulated network failure kept the original and showed labeled manual drafting. In core acceptance, both clipboard calls received the exact preview. Operating-system clipboard readback was unavailable in that run.</p>
+    </article>
+  </div>
+  <aside class="callout warning block">
+    <h3>Known limitations</h3>
+    <p>One live ambiguous response treated “modern” as Confirmed. A regression guard now sends that kind of mixed wording for review, and unfamiliar ambiguities can still slip through. Conflict detection is strongest for tested English page-count cases. The examples are individual observations. No user study, accuracy estimate or latency benchmark is reported here.</p>
+  </aside>
+  <footer><span>Deterministic checks and local synthetic observations</span><span>5 / 6</span></footer>
+</section>
+
+<section class="sheet">
+  <header><span class="wordmark">BriefReady</span><span class="eyebrow">Progress and next round</span></header>
+  <div class="heading">
+    <p class="kicker">Round 1 to Round 2</p>
+    <h2>From proposal to<br>working local build.</h2>
+  </div>
+  <div class="grid two">
+    <article class="card">
+      <h3>Changes from the submitted plan</h3>
+      <p>The Round 1 PDF used the earlier team name <strong>The_King</strong>. The current registration is <strong>Team_Sharignan</strong>. Round 2 replaces the mockups with the working F1–F8 workflow and the three promised innovations. The provider option was simplified to Groq alone. The hosting target changed from proposed Render to Railway.</p>
+    </article>
+    <article class="card">
+      <h3>Solo contribution and AI assistance</h3>
+      <p>Thunuguntla Venkata Pavan Kumar is the sole participant and led product scope, technical decisions, integration, verification and submission preparation. Codex and scoped subagents provided significant help with implementation, design refinement, testing, code review and documentation.</p>
+    </article>
+  </div>
+  <h3 class="block">Three proposed Round 3 additions</h3>
+  <p class="plain-note">These are future capabilities beyond the implemented Round 2 workflow.</p>
+  <div class="plan"><h3>Client-reply reconciliation</h3><div><p>Carry a later client clarification into the same brief while retaining both source messages.</p><p><strong>Acceptance.</strong> Test a direct answer, a partial answer and a contradiction. Preserve both quotes and require human acceptance before changing source-backed scope.</p></div></div>
+  <div class="plan"><h3>Hindi and mixed-language support</h3><div><p>Let builders review short Hindi and Hindi–English requests while keeping original-language evidence.</p><p><strong>Acceptance.</strong> Test three synthetic examples with correct Unicode highlights, accurate origin labels and human-reviewed meanings.</p></div></div>
+  <div class="plan"><h3>Provenance-preserving PDF export</h3><div><p>Share a readable brief, checklist and questions while preserving source, open-decision and reviewer wording labels.</p><p><strong>Acceptance.</strong> The example export matches the preview wording and includes only accepted claims in the source-backed section.</p></div></div>
+  <h3 class="block">Public references</h3>
+  <p class="refs">The project’s claim-by-claim review draws on the idea of checking individual factual statements. NIST provides background for risk management and human oversight. <a href="https://aclanthology.org/2023.emnlp-main.741/">Min et al., FActScore (EMNLP 2023)</a> · <a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></p>
+  <p class="refs">Implementation references. <a href="https://fastapi.tiangolo.com/tutorial/body/">FastAPI validation</a> · <a href="https://console.groq.com/docs/structured-outputs">Groq structured outputs</a> · <a href="https://console.groq.com/docs/your-data">Groq data handling</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText">MDN Clipboard API</a> · <a href="https://railway.com/guides/fastapi">Railway FastAPI guide</a></p>
+  <footer><span>Team_Sharignan · Round 2 draft</span><span>6 / 6</span></footer>
+</section>
+</body>
+</html>
