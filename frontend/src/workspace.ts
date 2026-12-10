@@ -1,0 +1,253 @@
+import { CATEGORIES } from './analysis.ts';
+import type { Analysis, AnalysisError, Category, Evidence, Item, Question } from './analysis.ts';
+
+export type DraftEditor = { target: { type: 'source' | 'added'; id: string } | null; text: string; category: Category };
+type AddedRow = { id: string; text: string; category: Category };
+type Selection = { itemId: string; index: number; navigation: number };
+
+export type Session = {
+  sourceText: string;
+  analysis: Analysis | null;
+  questions: Question[];
+  selection: Selection | null;
+  inspected: ReadonlySet<string>;
+  accepted: ReadonlySet<string>;
+  demoted: ReadonlySet<string>;
+  dismissed: ReadonlySet<string>;
+  editedBySourceId: ReadonlyMap<string, string>;
+  added: AddedRow[];
+  editor: DraftEditor | null;
+  preview: boolean;
+};
+
+type RequestState = { phase: 'idle' } | { phase: 'loading' } | { phase: 'error'; error: AnalysisError; retryAt: number };
+export type Workspace = {
+  input: string;
+  synthetic: boolean;
+  request: RequestState;
+  retryUsed: boolean;
+  session: Session | null;
+  copy: { kind: 'draft' | 'questions'; text: string; success: boolean } | null;
+};
+
+export const initialState: Workspace = {
+  input: '', synthetic: false, request: { phase: 'idle' }, retryUsed: false, session: null, copy: null,
+};
+
+type ReviewAction =
+  | { type: 'inspect'; itemId: string; index: number }
+  | { type: 'accept' | 'demote' | 'dismiss' | 'restore'; itemId: string }
+  | { type: 'questionText'; id: string; text: string }
+  | { type: 'questionMove'; id: string; direction: -1 | 1 }
+  | { type: 'questionRemove'; id: string }
+  | { type: 'editorOpen'; editor: DraftEditor }
+  | { type: 'editorChange'; changes: Partial<Pick<DraftEditor, 'text' | 'category'>> }
+  | { type: 'editorSave' }
+  | { type: 'editorClose' }
+  | { type: 'preview'; show: boolean };
+
+export type Action = ReviewAction
+  | { type: 'input'; input: string; synthetic?: boolean }
+  | { type: 'start'; retry: boolean }
+  | { type: 'success'; analysis: Analysis }
+  | { type: 'failure'; error: AnalysisError; retryAt: number }
+  | { type: 'manual' | 'newRequest' }
+  | { type: 'copy'; value: Workspace['copy'] };
+
+function createSession(sourceText: string, analysis: Analysis | null): Session {
+  return {
+    sourceText, analysis, questions: analysis?.questions ?? [], selection: null, inspected: new Set(),
+    accepted: new Set(), demoted: new Set(), dismissed: new Set(), editedBySourceId: new Map(), added: [],
+    editor: null, preview: false,
+  };
+}
+
+export function isConfirmed(session: Session, item: Item): boolean {
+  return item.status === 'Confirmed' && item.reviewState !== 'Evidence error' && item.evidence.length > 0
+    && !session.demoted.has(item.itemId);
+}
+
+function review(session: Session, action: ReviewAction): Session {
+  switch (action.type) {
+    case 'inspect': {
+      const item = session.analysis?.items.find((item) => item.itemId === action.itemId);
+      if (!item?.evidence[action.index]) return session;
+      const selection = { itemId: action.itemId, index: action.index, navigation: (session.selection?.navigation ?? 0) + 1 };
+      return { ...session, selection, inspected: new Set([...session.inspected, action.itemId]) };
+    }
+    case 'accept':
+    case 'demote': {
+      const item = session.analysis?.items.find((item) => item.itemId === action.itemId);
+      if (!item || !isConfirmed(session, item) || session.selection?.itemId !== action.itemId
+        || !session.inspected.has(action.itemId)) return session;
+      if (action.type === 'accept') return { ...session, accepted: new Set([...session.accepted, action.itemId]) };
+      const accepted = new Set(session.accepted);
+      accepted.delete(action.itemId);
+      return { ...session, accepted, demoted: new Set([...session.demoted, action.itemId]) };
+    }
+    case 'dismiss':
+    case 'restore': {
+      const item = session.analysis?.items.find((item) => item.itemId === action.itemId);
+      if (!item || isConfirmed(session, item)) return session;
+      const dismissed = new Set(session.dismissed);
+      if (action.type === 'dismiss') dismissed.add(action.itemId);
+      else dismissed.delete(action.itemId);
+      return { ...session, dismissed };
+    }
+    case 'questionText':
+      return { ...session, questions: session.questions.map((q) => q.questionId === action.id ? { ...q, text: action.text } : q) };
+    case 'questionMove': {
+      const visible = activeQuestions(session);
+      const index = visible.findIndex((q) => q.questionId === action.id);
+      const first = visible[index];
+      const second = visible[index + action.direction];
+      if (!first || !second) return session;
+      return { ...session, questions: session.questions.map((q) => q === first ? second : q === second ? first : q) };
+    }
+    case 'questionRemove':
+      return { ...session, questions: session.questions.filter((q) => q.questionId !== action.id) };
+    case 'editorOpen':
+      return { ...session, editor: action.editor };
+    case 'editorChange':
+      return session.editor ? { ...session, editor: { ...session.editor, ...action.changes } } : session;
+    case 'editorClose':
+      return { ...session, editor: null };
+    case 'editorSave': {
+      if (!session.editor?.text.trim()) return session;
+      const { target, text, category } = session.editor;
+      const wording = text.trim();
+      if (target?.type === 'source') {
+        const item = session.analysis?.items.find((item) => item.itemId === target.id);
+        if (!item) return session;
+        const editedBySourceId = new Map(session.editedBySourceId);
+        const changed = wording !== item.description || editedBySourceId.has(item.itemId);
+        if (wording === item.description) editedBySourceId.delete(item.itemId);
+        else editedBySourceId.set(item.itemId, wording);
+        if (!changed) return { ...session, editor: null };
+        const accepted = new Set(session.accepted);
+        const inspected = new Set(session.inspected);
+        accepted.delete(item.itemId);
+        inspected.delete(item.itemId);
+        return {
+          ...session, editedBySourceId, accepted, inspected,
+          selection: session.selection?.itemId === item.itemId ? null : session.selection,
+          editor: null,
+        };
+      }
+      const row = { id: target?.id ?? `added-${session.added.length + 1}`, text: wording, category };
+      const added = target ? session.added.map((existing) => existing.id === target.id ? row : existing) : [...session.added, row];
+      return { ...session, added, editor: null };
+    }
+    case 'preview':
+      return { ...session, preview: action.show };
+  }
+}
+
+export function reducer(state: Workspace, action: Action): Workspace {
+  switch (action.type) {
+    case 'input':
+      return { ...state, input: action.input, synthetic: action.synthetic ?? false, request: { phase: 'idle' }, retryUsed: false };
+    case 'start':
+      return { ...state, request: { phase: 'loading' }, retryUsed: action.retry, copy: null };
+    case 'success':
+      return { ...state, request: { phase: 'idle' }, session: createSession(action.analysis.sourceText, action.analysis) };
+    case 'failure':
+      return { ...state, request: { phase: 'error', error: action.error, retryAt: action.retryAt } };
+    case 'manual':
+      return { ...state, request: { phase: 'idle' }, session: createSession(state.input, null), copy: null };
+    case 'newRequest':
+      return initialState;
+    case 'copy':
+      return { ...state, copy: action.value };
+    default:
+      return state.session ? { ...state, session: review(state.session, action), copy: null } : state;
+  }
+}
+
+export function activeQuestions(session: Session): Question[] {
+  // A mixed-link question may still mention the excluded decision in its text.
+  return session.questions.filter((q) => q.itemIds.every((id) => !session.dismissed.has(id)));
+}
+
+export function projectDraft(session: Session) {
+  const source: Item[] = [];
+  const open: Item[] = [];
+  const user: Array<AddedRow & { origin: 'User edited' | 'User added'; original?: Item }> = [];
+  for (const item of session.analysis?.items ?? []) {
+    const unchanged = isConfirmed(session, item) && session.inspected.has(item.itemId) && session.accepted.has(item.itemId);
+    const edit = session.editedBySourceId.get(item.itemId);
+    if (!session.dismissed.has(item.itemId) && !unchanged && !edit) open.push(item);
+    if (edit) user.push({ id: item.itemId, category: item.category, text: edit, origin: 'User edited', original: item });
+    else if (unchanged) source.push(item);
+  }
+  for (const row of session.added) user.push({ ...row, origin: 'User added' });
+  return { source, open, user };
+}
+
+const singleLine = (text: string) => text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim();
+const placeholder = (item: Item) => item.reviewState === 'Evidence error'
+  ? 'Source evidence could not be verified — To be confirmed'
+  : `${singleLine(item.description)} — To be confirmed`;
+const userLabel = (row: { text: string; origin: string }) => `${singleLine(row.text)} (${row.origin} — client confirmation needed)`;
+const list = (items: string[]) => items.map((text) => `- ${text}`).join('\n');
+
+export function checklistRows(draft: ReturnType<typeof projectDraft>): string[] {
+  return [
+    ...draft.source.filter((item) => item.category === 'deliverable').map((item) => `${singleLine(item.description)} (Source — accepted from request)`),
+    ...draft.open.filter((item) => item.category === 'deliverable').map(placeholder),
+    ...draft.user.filter((item) => item.category === 'deliverable').map(userLabel),
+  ];
+}
+
+export function copyDraft(session: Session): string {
+  const draft = projectDraft(session);
+  const { source, open, user } = draft;
+  const checklist = checklistRows(draft);
+  return [
+    'Working draft — client confirmation still needed',
+    !session.analysis && 'Manual draft — no AI analysis performed.',
+    ['', 'Accepted source-backed scope', source.length ? list(source.map((item) => singleLine(item.description))) : 'No source claims have been accepted for this draft.'].join('\n'),
+    ['', 'To be confirmed', open.length ? list(open.map(placeholder)) : 'No open decisions are listed.'].join('\n'),
+    user.length > 0 && ['', 'User wording', list(user.map(userLabel))].join('\n'),
+    ['', 'Deliverables checklist', checklist.length ? list(checklist) : 'No deliverables are listed.'].join('\n'),
+    session.dismissed.size > 0 && `\nReviewer exclusions (immaterial or duplicate): ${session.dismissed.size}`,
+  ].filter(Boolean).join('\n');
+}
+
+export function copyQuestions(session: Session): string {
+  const questions = activeQuestions(session).map((q) => singleLine(q.text)).filter(Boolean);
+  if (!questions.length) return '';
+  return [
+    'Draft client questions', '', 'Hi, could you clarify a few details about the request?', '',
+    ...questions.map((text, index) => `${index + 1}. ${text}`), '', 'Thanks!',
+  ].join('\n');
+}
+
+export function sourceSegments(sourceText: string, items: Item[]) {
+  const points = Array.from(sourceText);
+  const ranges = items.flatMap((item) => item.evidence.map((evidence, index) => ({ item, evidence, index })));
+  const offsets = new Set([0, points.length]);
+  for (const { evidence } of ranges) {
+    offsets.add(evidence.span.start);
+    offsets.add(evidence.span.end);
+  }
+  const boundaries = [...offsets].sort((a, b) => a - b);
+  return boundaries.slice(0, -1).map((start, index) => {
+    const end = boundaries[index + 1];
+    return {
+      start,
+      text: points.slice(start, end).join(''),
+      ranges: ranges.filter(({ evidence: { span } }) => start >= span.start && end <= span.end),
+    };
+  });
+}
+
+export function impactLabel(item: Item, linked: Question[]): string {
+  const impact = linked[0]?.impactArea;
+  if (impact && Object.hasOwn(CATEGORIES, impact)) return CATEGORIES[impact as Category];
+  return impact ? impact.charAt(0).toUpperCase() + impact.slice(1) : CATEGORIES[item.category];
+}
+
+export function sourceDetails(evidence: Evidence): string {
+  return `Occurrence ${evidence.occurrence + 1} · Code points ${evidence.span.start}–${evidence.span.end}`;
+}

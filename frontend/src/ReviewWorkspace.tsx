@@ -1,0 +1,328 @@
+import { Fragment, useEffect, useMemo, useRef } from 'react';
+import type { Dispatch, RefObject } from 'react';
+import { CATEGORIES } from './analysis.ts';
+import type { Category, Item, Question } from './analysis.ts';
+import {
+  activeQuestions, checklistRows, copyDraft, copyQuestions, impactLabel, isConfirmed,
+  projectDraft, sourceDetails, sourceSegments,
+} from './workspace.ts';
+import type { Action, DraftEditor, Session, Workspace } from './workspace.ts';
+
+const rowId = (id: string) => `requirement-${id}`;
+const questionId = (id: string) => `question-${id}`;
+
+function jumpTo(id: string) {
+  const target = document.getElementById(id);
+  for (let parent = target?.parentElement; parent; parent = parent.parentElement) {
+    if (parent instanceof HTMLDetailsElement) parent.open = true;
+  }
+  target?.focus({ preventScroll: true });
+  target?.scrollIntoView({ block: 'nearest' });
+}
+
+function JumpLink({ id, children }: { id: string; children: React.ReactNode }) {
+  return <a href={`#${encodeURIComponent(id)}`} onClick={(event) => {
+    event.preventDefault();
+    jumpTo(id);
+  }}>{children}</a>;
+}
+
+function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatch<Action> }) {
+  const markRef = useRef<HTMLElement>(null);
+  const { selection } = session;
+  const items = session.analysis?.items;
+  const segments = useMemo(() => sourceSegments(session.sourceText, items ?? []), [session.sourceText, items]);
+  const selectedItem = items?.find((item) => item.itemId === selection?.itemId);
+  const selectedEvidence = selection && selectedItem?.evidence[selection.index];
+  const selectedConfirmed = selectedItem && isConfirmed(session, selectedItem);
+  const accepted = selectedItem && session.accepted.has(selectedItem.itemId);
+  const related = new Map(segments.flatMap(({ start, ranges }) => selectedEvidence && start >= selectedEvidence.span.start
+    && start < selectedEvidence.span.end ? ranges.map(({ item }) => [item.itemId, item] as const) : []));
+  if (selectedItem) related.delete(selectedItem.itemId);
+
+  useEffect(() => {
+    if (!selection) return;
+    markRef.current?.focus({ preventScroll: true });
+    markRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [selection]);
+
+  return (
+    <aside className="panel source-pane" aria-labelledby="original-request">
+      <div className="panel-heading">
+        <h2 id="original-request" tabIndex={-1}>Original request</h2>
+        <span className="tag neutral">Read only</span>
+      </div>
+      <div className="source-scroll">
+        <div className="source-text">{segments.map(({ start, text, ranges }) => {
+          const active = Boolean(selectedEvidence && start >= selectedEvidence.span.start && start < selectedEvidence.span.end);
+          const first = active && start === selectedEvidence?.span.start;
+          const linkedIds = ranges.map(({ item }) => rowId(item.itemId)).join(' ');
+          return active ? <mark key={start} ref={first ? markRef : undefined} tabIndex={first ? -1 : undefined}
+            aria-describedby={first ? 'selected-source-label' : undefined} data-linked-records={linkedIds}>{text}</mark>
+            : <Fragment key={start}>{text}</Fragment>;
+        })}</div>
+      </div>
+      {selectedItem && selectedEvidence && <div className="source-context">
+        <div className="eyebrow" id="selected-source-label">Selected wording for {selectedItem.description}</div>
+        {selectedConfirmed && <p>{accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim?'}</p>}
+        <div className="button-row">
+          {selectedConfirmed && !accepted && <button className="button primary small" onClick={() => {
+            dispatch({ type: 'accept', itemId: selectedItem.itemId });
+            requestAnimationFrame(() => jumpTo(rowId(selectedItem.itemId)));
+          }}>Accept source claim</button>}
+          {selectedConfirmed && <button className="button secondary small" onClick={() => {
+            dispatch({ type: 'demote', itemId: selectedItem.itemId });
+            requestAnimationFrame(() => jumpTo(rowId(selectedItem.itemId)));
+          }}>Demote to Unclear</button>}
+          <JumpLink id={rowId(selectedItem.itemId)}>Back to requirement</JumpLink>
+        </div>
+        <details className="technical">
+          <summary>Evidence details</summary>
+          <p>{sourceDetails(selectedEvidence)}</p>
+          {related.size > 0 && <ul>{[...related.values()].map((item) => <li key={item.itemId}>
+            <JumpLink id={rowId(item.itemId)}>{item.description}</JumpLink>
+          </li>)}</ul>}
+        </details>
+      </div>}
+    </aside>
+  );
+}
+
+function EvidenceLinks({ item, dispatch }: { item: Item; dispatch: Dispatch<Action> }) {
+  if (item.reviewState === 'Evidence error') return <p className="error-text">Source link could not be verified. <JumpLink id="original-request">View original request</JumpLink></p>;
+  if (item.status === 'Missing') return <p className="subtle">Not stated in the request</p>;
+  return <ul className="evidence-list">{item.evidence.map((evidence, index) => (
+    <li key={`${evidence.span.start}-${index}`}>
+      <q>{evidence.quote}</q>
+      <button className="text-button" onClick={() => dispatch({ type: 'inspect', itemId: item.itemId, index })}
+        aria-label={`Inspect source for ${item.description}${item.evidence.length > 1 ? `, quote ${index + 1}` : ''}`}>Inspect source</button>
+    </li>
+  ))}</ul>;
+}
+
+function Requirement({ item, session, dispatch, questions }: { item: Item; session: Session; dispatch: Dispatch<Action>; questions: Question[] }) {
+  const confirmed = isConfirmed(session, item);
+  const status = confirmed ? 'Confirmed' : item.status === 'Missing' ? 'Missing' : 'Unclear';
+  const accepted = confirmed && session.accepted.has(item.itemId);
+  const questionsForItem = questions.filter((q) => q.itemIds.includes(item.itemId));
+  const relatedItems = session.analysis?.items.filter((other) => item.conflictsWith.includes(other.itemId)) ?? [];
+  const selected = session.selection?.itemId === item.itemId;
+  const dismissed = session.dismissed.has(item.itemId);
+  return <article className={`record${selected ? ' selected' : ''}`} id={rowId(item.itemId)} tabIndex={-1}>
+    <div className="record-meta">
+      <span className={`tag ${status.toLowerCase()}`}>{confirmed ? (accepted ? 'Accepted source requirement' : 'Pending source review') : status}</span>
+      <span className="subtle">{CATEGORIES[item.category]}</span>
+    </div>
+    {!confirmed && <p className="impact"><strong>This could change</strong> · {impactLabel(item, questionsForItem)}</p>}
+    <h3>{item.description}</h3>
+    <EvidenceLinks item={item} dispatch={dispatch} />
+    {relatedItems.map((relatedItem) => <div className="conflict" key={relatedItem.itemId}>
+      <strong>Conflicting wording for <JumpLink id={rowId(relatedItem.itemId)}>{relatedItem.description}</JumpLink></strong>
+      <EvidenceLinks item={relatedItem} dispatch={dispatch} />
+    </div>)}
+    {!confirmed && item.impact && <p className="impact">{item.impact}</p>}
+    {questionsForItem.length > 0 && <ul className="related-questions">{questionsForItem.map((q) => (
+      <li key={q.questionId}><JumpLink id={questionId(q.questionId)}>{q.text.trim() || 'Untitled question'}</JumpLink></li>
+    ))}</ul>}
+    {!confirmed && <button className="text-button quiet" onClick={() => {
+      dispatch({ type: dismissed ? 'restore' : 'dismiss', itemId: item.itemId });
+      requestAnimationFrame(() => jumpTo(dismissed ? rowId(item.itemId) : 'excluded-gaps'));
+    }}>{dismissed ? 'Restore decision' : 'Exclude as immaterial or duplicate'}</button>}
+  </article>;
+}
+
+function QuestionQueue({ session, dispatch }: { session: Session; dispatch: Dispatch<Action> }) {
+  const questions = activeQuestions(session);
+  return <section className="panel review-section" aria-labelledby="questions">
+    <div className="panel-heading"><h2 id="questions" tabIndex={-1}>Client questions</h2><span className="count">{questions.length}</span></div>
+    {questions.length === 0 && <p className="subtle">No client questions are queued.</p>}
+    <div className="record-stack">
+      {questions.map((q, index) => {
+        const linkedItems = session.analysis?.items.filter((item) => q.itemIds.includes(item.itemId) && !session.dismissed.has(item.itemId)) ?? [];
+        return <article className="record" key={q.questionId} id={questionId(q.questionId)} tabIndex={-1}>
+          <label className="eyebrow" htmlFor={`text-${q.questionId}`}>{index === 0 ? 'Ask first' : `Question ${index + 1}`}</label>
+          <textarea rows={2} id={`text-${q.questionId}`} value={q.text} onChange={(event) => dispatch({ type: 'questionText', id: q.questionId, text: event.target.value })} />
+          <p className="impact">{q.impactReason}</p>
+          <ul className="related-questions">{linkedItems.map((item) => <li key={item.itemId}><JumpLink id={rowId(item.itemId)}>{item.description}</JumpLink></li>)}</ul>
+          <div className="button-row">
+            <button className="button secondary small" disabled={index === 0} aria-label={`Move question ${index + 1} up`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: -1 })}>Move up</button>
+            <button className="button secondary small" disabled={index === questions.length - 1} aria-label={`Move question ${index + 1} down`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: 1 })}>Move down</button>
+            <button className="text-button quiet" aria-label={`Remove question ${index + 1}`} onClick={() => {
+              const next = questions[index + 1] ?? questions[index - 1];
+              dispatch({ type: 'questionRemove', id: q.questionId });
+              requestAnimationFrame(() => jumpTo(next ? questionId(next.questionId) : 'questions'));
+            }}>Remove</button>
+          </div>
+        </article>;
+      })}
+    </div>
+  </section>;
+}
+
+function DraftSection({ session, dispatch }: { session: Session; dispatch: Dispatch<Action> }) {
+  const draft = projectDraft(session);
+  const checklist = checklistRows(draft);
+  const field = useRef<HTMLTextAreaElement>(null);
+  const editing = Boolean(session.editor);
+
+  useEffect(() => {
+    if (editing) field.current?.focus();
+  }, [editing, session.editor?.target]);
+
+  function openEditor(editor: DraftEditor) {
+    dispatch({ type: 'editorOpen', editor });
+  }
+
+  return <section className="panel review-section" aria-labelledby="draft">
+    <div className="panel-heading"><h2 id="draft" tabIndex={-1}>Draft &amp; checklist</h2></div>
+    <div className="draft-group">
+      <h3>Accepted source-backed scope</h3>
+      {draft.source.length ? <ul className="draft-list">{draft.source.map((item) => <li key={item.itemId}>
+        <div><p>{item.description}</p><span className="subtle">Source — accepted from request</span></div>
+        <button className="text-button" disabled={editing} aria-label={`Edit ${item.description}`} onClick={() => openEditor({ target: { type: 'source', id: item.itemId }, text: item.description, category: item.category })}>Edit</button>
+      </li>)}</ul> : <p className="subtle">No source claims have been accepted for this draft.</p>}
+    </div>
+    <div className="draft-group">
+      <h3>To be confirmed</h3>
+      {draft.open.length ? <ul className="plain-list">{draft.open.map((item) => <li key={item.itemId}>{item.description} <span className="subtle">— To be confirmed</span></li>)}</ul>
+        : <p className="subtle">No open decisions are listed.</p>}
+    </div>
+    <div className="draft-group">
+      {draft.user.length > 0 && <><h3>User wording</h3><ul className="draft-list">{draft.user.map((row) => <li key={`${row.origin}-${row.id}`}>
+        <div>
+          <p>{row.text}</p>
+          <span className="tag neutral">{row.origin} — client confirmation needed</span>
+          {row.original && <details className="technical"><summary>Compare with original</summary>
+            <p><strong>Source statement</strong> · {row.original.description}</p>
+            <p><strong>Your wording</strong> · {row.text}</p>
+          </details>}
+        </div>
+        <button className="text-button" disabled={editing} aria-label={`Edit ${row.text}`} onClick={() => openEditor({
+          target: { type: row.original ? 'source' : 'added', id: row.id }, text: row.text, category: row.category,
+        })}>Edit</button>
+      </li>)}</ul></>}
+      {session.editor ? <form className="record draft-editor" onSubmit={(event) => {
+        event.preventDefault();
+        dispatch({ type: 'editorSave' });
+        requestAnimationFrame(() => jumpTo('add-draft-line'));
+      }}>
+        <label className="eyebrow" htmlFor="draft-wording">{session.editor.target ? 'Edit draft wording' : 'Add draft wording'}</label>
+        <textarea ref={field} id="draft-wording" value={session.editor.text} rows={2}
+          onChange={(event) => dispatch({ type: 'editorChange', changes: { text: event.target.value } })} />
+        {session.editor.target?.type !== 'source' && <label className="category-select">Category <select value={session.editor.category}
+          onChange={(event) => dispatch({ type: 'editorChange', changes: { category: event.target.value as Category } })}>
+          {Object.entries(CATEGORIES).map(([key, label]) => <option value={key} key={key}>{label}</option>)}
+        </select></label>}
+        <div className="button-row">
+          <button className="button primary small" disabled={!session.editor.text.trim()}>Save line</button>
+          <button className="button secondary small" type="button" onClick={() => {
+            dispatch({ type: 'editorClose' });
+            requestAnimationFrame(() => jumpTo('add-draft-line'));
+          }}>Cancel</button>
+        </div>
+      </form> : <button className="button secondary small" id="add-draft-line" onClick={() => openEditor({ target: null, text: '', category: 'deliverable' })}>Add draft line</button>}
+    </div>
+    <div className="draft-group">
+      <h3>Deliverables checklist</h3>
+      {checklist.length ? <ul className="plain-list checklist">{checklist.map((text, index) => <li key={index}>{text}</li>)}</ul>
+        : <p className="subtle">No deliverables are listed.</p>}
+    </div>
+  </section>;
+}
+
+function Handoff({ session, copy, dispatch }: { session: Session; copy: Workspace['copy']; dispatch: Dispatch<Action> }) {
+  const draftText = copyDraft(session);
+  const questionText = copyQuestions(session);
+
+  async function copyText(kind: 'draft' | 'questions', text: string) {
+    let success = false;
+    try {
+      await navigator.clipboard.writeText(text);
+      success = true;
+    } catch {
+      // Keep the exact text selectable if the browser denies clipboard access.
+    }
+    dispatch({ type: 'copy', value: { kind, text, success } });
+  }
+
+  const current = copy && copy.text === (copy.kind === 'draft' ? draftText : questionText) ? copy : null;
+  return <section className="panel review-section handoff" aria-labelledby="handoff">
+    <div className="panel-heading"><h2 id="handoff" tabIndex={-1}>Safe handoff</h2></div>
+    <p className="subtle">Preview what you’ll copy, including open decisions and user wording.</p>
+    <button className="button primary" aria-expanded={session.preview} aria-controls="exact-preview" onClick={() => {
+      dispatch({ type: 'preview', show: !session.preview });
+      if (!session.preview) requestAnimationFrame(() => jumpTo('draft-preview-label'));
+    }}>{session.preview ? 'Hide copy preview' : 'Preview copy'}</button>
+    <div id="exact-preview" hidden={!session.preview}>
+      {session.preview && <>
+        <div className="preview-block">
+          <h3 id="draft-preview-label" tabIndex={-1}>Draft brief &amp; checklist</h3>
+          <textarea aria-labelledby="draft-preview-label" value={draftText} readOnly rows={11} dir="auto" />
+          <button className="button primary small" onClick={() => void copyText('draft', draftText)}>Copy draft brief &amp; checklist</button>
+        </div>
+        <div className="preview-block">
+          <h3 id="questions-preview-label">Client question message</h3>
+          {questionText ? <textarea aria-labelledby="questions-preview-label" value={questionText} readOnly rows={7} dir="auto" />
+            : <p className="subtle">No questions to copy.</p>}
+          <button className="button primary small" disabled={!questionText} onClick={() => void copyText('questions', questionText)}>Copy client questions</button>
+        </div>
+        <p role="status" className={current?.success ? 'copy-status' : 'error-text'}>{current && (current.success
+          ? current.kind === 'draft' ? 'Draft brief and checklist copied.' : 'Client questions copied.'
+          : 'Clipboard unavailable. Select the preview text and copy it manually.')}</p>
+      </>}
+    </div>
+  </section>;
+}
+
+export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
+  state: Workspace; session: Session; dispatch: Dispatch<Action>; headingRef: RefObject<HTMLHeadingElement | null>;
+}) {
+  const items = session.analysis?.items ?? [];
+  const confirmed = items.filter((item) => isConfirmed(session, item));
+  const gaps = items.filter((item) => !isConfirmed(session, item) && !session.dismissed.has(item.itemId));
+  const excludedGaps = items.filter((item) => session.dismissed.has(item.itemId));
+  const questions = activeQuestions(session);
+  const analysis = session.analysis;
+  return <main className="page-inner workspace">
+    <div className="workspace-intro">
+      <h1 ref={headingRef} tabIndex={-1}>{analysis ? 'Review your project brief' : 'Manual draft'}</h1>
+      {analysis ? <p className="subtle">Analyzed with {analysis.providerUsed.toLowerCase() === 'groq' ? 'Groq' : analysis.providerUsed} <span aria-hidden="true">·</span> {analysis.modelUsed}</p>
+        : <p className="subtle">No AI analysis performed. Add your own draft wording below.</p>}
+    </div>
+    <nav className="workspace-nav" aria-label="Review sections">
+      <JumpLink id="original-request">View original request</JumpLink>
+      {analysis && <><JumpLink id="evidence-map">Evidence Map</JumpLink><JumpLink id="scope-xray">Scope X-ray</JumpLink><JumpLink id="questions">Questions</JumpLink></>}
+      <JumpLink id="draft">Draft &amp; checklist</JumpLink><JumpLink id="handoff">Safe handoff</JumpLink>
+    </nav>
+    <div className="workspace-grid">
+      <SourcePane session={session} dispatch={dispatch} />
+      <div className="review-stack">
+        {analysis && <>
+          {(analysis.analysisStatus === 'partial' || analysis.validationWarnings.length > 0) && <div className="notice" role="status">
+            <strong>{analysis.analysisStatus === 'partial' ? 'Partial analysis' : 'Analysis notes'}</strong>
+            <p>Review the results below and check the original wording before copying.</p>
+            {analysis.validationWarnings.length > 0 && <ul>{analysis.validationWarnings.map((warning, index) => <li key={index}>{warning}</li>)}</ul>}
+          </div>}
+          <section className="panel review-section" aria-labelledby="evidence-map">
+            <div className="panel-heading"><h2 id="evidence-map" tabIndex={-1}>Evidence Map</h2><span className="count">{confirmed.length}</span></div>
+            <p className="subtle">Inspect the source wording before accepting a proposed requirement.</p>
+            {!confirmed.length && <p className="empty">No confirmed requirements are proposed.</p>}
+            <div className="record-stack">{confirmed.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
+          </section>
+          <section className="panel review-section" aria-labelledby="scope-xray">
+            <div className="panel-heading"><h2 id="scope-xray" tabIndex={-1}>Scope X-ray</h2><span className="count">{gaps.length}</span></div>
+            <p className="subtle">See where unclear or missing details could change the work.</p>
+            {!gaps.length && <p className="empty">No unclear or missing decisions are listed.</p>}
+            <div className="record-stack">{gaps.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
+            {excludedGaps.length > 0 && <details className="excluded"><summary id="excluded-gaps">Reviewer exclusions ({excludedGaps.length})</summary>
+              <div className="record-stack">{excludedGaps.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
+            </details>}
+          </section>
+          <QuestionQueue session={session} dispatch={dispatch} />
+        </>}
+        <DraftSection session={session} dispatch={dispatch} />
+        <Handoff session={session} copy={state.copy} dispatch={dispatch} />
+      </div>
+    </div>
+  </main>;
+}

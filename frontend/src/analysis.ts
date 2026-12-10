@@ -1,0 +1,181 @@
+export const MAX_REQUEST_POINTS = 8_000;
+
+export const CATEGORIES = {
+  deliverable: 'Deliverable',
+  feature: 'Feature',
+  constraint: 'Constraint',
+  date: 'Schedule',
+  responsibility: 'Responsibility',
+  acceptance: 'Acceptance',
+  other: 'Other scope',
+};
+
+export type Category = keyof typeof CATEGORIES;
+export type Evidence = { quote: string; occurrence: number; span: { start: number; end: number } };
+export type Item = {
+  itemId: string;
+  description: string;
+  category: Category;
+  status: 'Confirmed' | 'Unclear' | 'Missing';
+  origin: 'Source';
+  reviewState: 'Needs review' | 'Evidence error';
+  evidence: Evidence[];
+  conflictsWith: string[];
+  impact: string | null;
+};
+export type Question = {
+  questionId: string;
+  text: string;
+  itemIds: string[];
+  impactArea: string;
+  impactReason: string;
+  order: number;
+};
+export type Analysis = {
+  analysisStatus: 'complete' | 'partial';
+  providerUsed: string;
+  modelUsed: string;
+  sourceText: string;
+  items: Item[];
+  questions: Question[];
+  validationWarnings: string[];
+};
+export type AnalysisError = { message: string; retryable: boolean; retryAfterSeconds?: number };
+
+type JsonObject = Record<string, unknown>;
+const object = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null;
+const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+const natural = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const stringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(nonblank);
+const category = (value: unknown): value is Category => typeof value === 'string' && Object.hasOwn(CATEGORIES, value);
+
+function evidenceShape(value: unknown): value is Evidence {
+  return object(value) && nonblank(value.quote) && natural(value.occurrence) && object(value.span)
+    && natural(value.span.start) && natural(value.span.end);
+}
+
+export function validEvidence(sourceText: string, evidence: Evidence): boolean {
+  const { quote, occurrence, span: { start, end } } = evidence;
+  const points = Array.from(sourceText);
+  if (start >= end || end > points.length || points.slice(start, end).join('') !== quote) return false;
+
+  // Compare the occurrence's UTF-16 position with the validated code-point position.
+  const target = points.slice(0, start).join('').length;
+  let position = sourceText.indexOf(quote);
+  for (let ordinal = 0; position !== -1; ordinal += 1) {
+    if (ordinal === occurrence) return position === target;
+    if (position >= target) return false;
+    position = sourceText.indexOf(quote, position + (sourceText.codePointAt(position)! > 0xffff ? 2 : 1));
+  }
+  return false;
+}
+
+function readItem(value: unknown, sourceText: string): Item | null {
+  if (!object(value) || !nonblank(value.itemId) || !nonblank(value.description) || !category(value.category)
+    || (value.status !== 'Confirmed' && value.status !== 'Unclear' && value.status !== 'Missing')
+    || value.origin !== 'Source' || (value.reviewState !== 'Needs review' && value.reviewState !== 'Evidence error')
+    || !Array.isArray(value.evidence) || !stringArray(value.conflictsWith)
+    || (value.impact !== null && typeof value.impact !== 'string')) return null;
+
+  const conflicting = value.conflictsWith.length > 0;
+  const invalidEvidence = value.reviewState === 'Evidence error' || (value.status === 'Missing'
+    ? value.evidence.length !== 0
+    : value.evidence.length === 0 || value.evidence.some((e) => !evidenceShape(e) || !validEvidence(sourceText, e)));
+  return {
+    itemId: value.itemId, description: value.description, category: value.category, origin: value.origin,
+    status: conflicting || (invalidEvidence && value.status !== 'Missing') ? 'Unclear' : value.status,
+    reviewState: invalidEvidence ? 'Evidence error' : value.reviewState,
+    evidence: invalidEvidence ? [] : value.evidence,
+    conflictsWith: value.conflictsWith, impact: value.impact,
+  };
+}
+
+function isQuestion(value: unknown): value is Question {
+  return object(value) && nonblank(value.questionId) && nonblank(value.text) && stringArray(value.itemIds)
+    && nonblank(value.impactArea) && nonblank(value.impactReason) && natural(value.order) && value.order > 0;
+}
+
+const hasRows = (value: unknown): boolean => object(value) && Array.isArray(value.rows);
+const invalidResponse: AnalysisError = { message: 'The analysis service returned an unusable response. Your request is still here.', retryable: true };
+
+export function readAnalysis(payload: unknown, sourceText: string): Analysis {
+  if (!object(payload) || (payload.analysisStatus !== 'complete' && payload.analysisStatus !== 'partial')
+    || payload.sourceText !== sourceText || !nonblank(payload.providerUsed) || !nonblank(payload.modelUsed)
+    || !Array.isArray(payload.items) || !Array.isArray(payload.questions) || !stringArray(payload.validationWarnings)
+    || !hasRows(payload.brief) || !hasRows(payload.checklist)) throw invalidResponse;
+
+  const items = new Map<string, Item>();
+  let invalidRecords = false;
+  for (const rawItem of payload.items) {
+    const item = readItem(rawItem, sourceText);
+    if (!item || items.has(item.itemId)) {
+      invalidRecords = true;
+      if (item) items.set(item.itemId, { ...items.get(item.itemId)!, status: 'Unclear', reviewState: 'Evidence error', evidence: [] });
+      continue;
+    }
+    if (item.reviewState === 'Evidence error' || item.status !== rawItem.status) invalidRecords = true;
+    items.set(item.itemId, item);
+  }
+
+  for (const [id, item] of items) {
+    const conflictsWith = [...new Set(item.conflictsWith)].filter((other) => other !== id && items.has(other));
+    if (conflictsWith.length !== item.conflictsWith.length) invalidRecords = true;
+    items.set(id, { ...item, conflictsWith });
+    for (const other of conflictsWith) {
+      const conflicting = items.get(other)!;
+      if (conflicting.status === 'Confirmed') invalidRecords = true;
+      const paired = [...new Set([...conflicting.conflictsWith, id])];
+      items.set(other, { ...conflicting, status: 'Unclear', conflictsWith: paired });
+    }
+  }
+
+  const questions = new Map<string, Question>();
+  for (const question of payload.questions) {
+    if (!isQuestion(question) || questions.has(question.questionId)) {
+      invalidRecords = true;
+      continue;
+    }
+    const itemIds = [...new Set(question.itemIds)].filter((id) => items.has(id)
+      && items.get(id)?.status !== 'Confirmed' && items.get(id)?.reviewState !== 'Evidence error');
+    if (itemIds.length !== question.itemIds.length || !itemIds.length) {
+      invalidRecords = true;
+      continue;
+    }
+    questions.set(question.questionId, { ...question, itemIds });
+  }
+
+  const validationWarnings = [...payload.validationWarnings];
+  if (invalidRecords) validationWarnings.push('Some analysis records need extra review or could not be shown.');
+  return {
+    analysisStatus: invalidRecords ? 'partial' : payload.analysisStatus,
+    providerUsed: payload.providerUsed, modelUsed: payload.modelUsed, sourceText,
+    items: [...items.values()],
+    questions: [...questions.values()].sort((a, b) => a.order - b.order).slice(0, 5),
+    validationWarnings,
+  };
+}
+
+export async function analyzeRequest(requestText: string): Promise<Analysis> {
+  const signal = AbortSignal.timeout(50_000);
+  let response: Response;
+  try {
+    response = await fetch('/analyze', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestText }), signal,
+    });
+  } catch {
+    throw {
+      message: signal.aborted ? 'The analysis timed out. Your request is still here.' : 'Could not reach the analysis service. Your request is still here.',
+      retryable: true,
+    } satisfies AnalysisError;
+  }
+
+  const payload: unknown = await response.json().catch(() => null);
+  if (response.ok) return readAnalysis(payload, requestText);
+  if (object(payload) && object(payload.error) && nonblank(payload.error.code) && nonblank(payload.error.message)
+    && typeof payload.error.retryable === 'boolean') {
+    const { message, retryable, retryAfterSeconds } = payload.error;
+    throw { message, retryable, retryAfterSeconds: natural(retryAfterSeconds) ? retryAfterSeconds : undefined } satisfies AnalysisError;
+  }
+  throw invalidResponse;
+}
