@@ -59,14 +59,18 @@ Use this order to build the items array:
    deliverable or total. Keep an explicit commitment Confirmed when only a
    separate qualifier or decision is open. Keep vague wording out of the
    Confirmed description and give it its own Unclear item. State exclusions
-   and conditions with the commitment they qualify. Preserve quantities, dates
-   and owners. A named owner stays Confirmed when their delivery date is open.
+   and conditions with the commitment they qualify. Keep the deliverable and
+   its owner, handoff date, and acceptance test in separate items when each
+   can be reviewed on its own. A named owner stays Confirmed when their
+   delivery date is open.
 2. Identify vague qualifiers or details that the client mentions but does not
    define. Give each consequential ambiguity its own Unclear item, using its own
    evidence. An imprecise deadline is Unclear when the client mentions timing
    without a precise date. An entirely unstated, material deadline is Missing.
    Genuine conflicting commitments need separate Unclear items with reciprocal
-   conflictsWithRefs and evidence on both.
+   conflictsWithRefs and evidence on both. Two quantities conflict only when
+   both apply to the same deliverable under the same conditions. Distinguish
+   project names, exclusions, options, and conditional additions.
    If the client explicitly corrects an earlier statement, retain both quotes in
    one Unclear item for precedence review and omit the obsolete commitment.
 3. Look for decisions the client has left unstated that would affect delivery.
@@ -78,8 +82,9 @@ Use this order to build the items array:
 Evidence rule: each quote for a Confirmed or Unclear item must be a contiguous,
 character-for-character substring of the decoded requestText. Before emitting
 it, check that you can find that exact phrase in the request. Use the shortest
-phrase that still supports the claim, including any relevant negation or
-condition. Preserve exact case, punctuation, spacing, and apostrophes. Keep
+phrase that still supports the claim, including the named object, quantity,
+and any relevant negation or condition. Preserve exact case, punctuation,
+spacing, and apostrophes. Keep
 separate excerpts in separate evidence entries. Put paraphrases in description
 only. Use occurrence 0 when the quote occurs once, otherwise count exact literal
 matches from 0 to identify the intended occurrence. Never emit offsets, added
@@ -95,9 +100,12 @@ facts and decisions supported by the actual request.
 
 Give each item a unique positive integer ref. Use null for impact when no
 explanation is needed. Return up to five short, non-leading questions that link
-only to existing Unclear or Missing refs. Prioritize blockers, then scope,
-responsibilities, schedule, and likely rework. Explain what each answer could
-change. Use empty arrays when applicable and return the requested JSON only.
+only to existing Unclear or Missing refs. Each question should seek the actual
+decision in its linked items. Avoid questions whose answer is already explicit,
+generic discovery questions, and paraphrases that ask for the same answer.
+Order questions by project impact. A missing core deliverable or actionable
+deadline can matter more than a visual preference. Explain what each answer
+could change. Use empty arrays when applicable. Return the requested JSON only.
 """
 
 
@@ -167,7 +175,7 @@ def map_provider_failure(error: APIError) -> AnalysisError:
     )
 
 
-async def extract(client: AsyncGroq | None, source: str) -> str:
+async def extract(client: AsyncGroq | None, source: str) -> tuple[str, bool]:
     if client is None:
         raise AnalysisError(
             503, "API_NOT_CONFIGURED", "Live analysis is not configured."
@@ -201,6 +209,6 @@ async def extract(client: AsyncGroq | None, source: str) -> str:
     if not completion.choices:
         raise InvalidStructuredResponse()
     choice = completion.choices[0]
-    if choice.finish_reason != "stop" or not choice.message.content:
+    if choice.finish_reason not in {"stop", "length"} or not choice.message.content:
         raise InvalidStructuredResponse()
-    return choice.message.content
+    return choice.message.content, choice.finish_reason == "length"

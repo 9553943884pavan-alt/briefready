@@ -287,6 +287,16 @@ def test_scope_qualifiers_and_conflicts_require_review(fake_groq) -> None:
     [
         ("Build a blog if the launch is approved.", "Build a blog", "Unclear"),
         ("Build a blog. If approved, add payments.", "Build a blog.", "Confirmed"),
+        (
+            "If Finance approves the budget:\r\n- Build a blog.",
+            "Build a blog",
+            "Unclear",
+        ),
+        (
+            "If Finance approves the budget:\n- Add payments.\n- Build a blog.",
+            "Build a blog",
+            "Unclear",
+        ),
     ],
 )
 def test_condition_after_quote_is_scoped_to_the_commitment(
@@ -308,11 +318,21 @@ def test_condition_after_quote_is_scoped_to_the_commitment(
     assert bool(result["validationWarnings"]) == (status == "Unclear")
 
 
+@pytest.mark.parametrize(
+    ("marketing", "support"),
+    [
+        ("The marketing site needs three pages.", "The support site needs two pages."),
+        (
+            "Build a three-page website for Alpha.",
+            "Build a four-page website for Beta.",
+        ),
+    ],
+)
 def test_distinct_deliverables_with_different_page_counts_do_not_auto_conflict(
     fake_groq,
+    marketing: str,
+    support: str,
 ) -> None:
-    marketing = "The marketing site needs three pages."
-    support = "The support site needs two pages."
     fake_groq(
         lambda _: completion(
             {
@@ -449,7 +469,7 @@ def test_missing_item_with_evidence_stays_an_unresolved_decision(fake_groq) -> N
     assert result["items"][0]["evidence"] == []
     assert len(result["validationWarnings"]) == 2
     assert result["questions"] == []
-    placeholder = {"itemId": "i1", "text": "To be confirmed", "copyEligible": False}
+    placeholder = {"itemId": "i1", "text": "Unverified proposal", "copyEligible": False}
     assert result["brief"]["rows"] == [placeholder]
     assert result["checklist"]["rows"] == [placeholder]
 
@@ -634,3 +654,601 @@ def test_overlapping_quote_ordinal_out_of_range_and_question_cap(fake_groq) -> N
     assert [(entry["order"], entry["text"]) for entry in result["questions"]] == [
         (number, f"Question {number}?") for number in range(1, 6)
     ]
+
+
+@pytest.mark.parametrize(
+    ("source", "first_quote", "second_quote"),
+    [
+        (
+            "Build a two-page website. The website must have four pages.",
+            "two-page website",
+            "four pages",
+        ),
+        (
+            "My note says two pages. My checklist says four pages. I have not decided.",
+            "two pages",
+            "four pages",
+        ),
+        (
+            "Build a modern two-page website. We need four pages.",
+            "modern two-page website",
+            "four pages",
+        ),
+    ],
+)
+def test_same_project_page_counts_link_without_model_conflicts(
+    fake_groq, source: str, first_quote: str, second_quote: str
+) -> None:
+    requests = fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Two pages", first_quote),
+                    item(2, "Four pages", second_quote),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    assert len(requests) == 1
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    first, second = result["items"]
+    assert first["status"] == second["status"] == "Unclear"
+    assert first["conflictsWith"] == [second["itemId"]]
+    assert second["conflictsWith"] == [first["itemId"]]
+    assert [first["evidence"][0]["quote"], second["evidence"][0]["quote"]] == [
+        first_quote,
+        second_quote,
+    ]
+    assert result["questions"][0]["itemIds"] == [first["itemId"], second["itemId"]]
+
+
+@pytest.mark.parametrize(
+    ("source", "old_quote", "new_quote"),
+    [
+        (
+            "Build a two-page site. Actually, use four pages.",
+            "two-page site",
+            "four pages",
+        ),
+        ("Two pages. Actually, make it four.", "Two pages", "make it four"),
+        ("Two pages. Make it four pages.", "Two pages", "four pages"),
+        (
+            "Build a two-page website. Actually, make it a four-page website.",
+            "two-page website",
+            "four-page website",
+        ),
+    ],
+)
+def test_explicit_page_correction_collapses_old_commitment_and_redirects_refs(
+    fake_groq, source: str, old_quote: str, new_quote: str
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(4, "Four pages", new_quote, conflictsWithRefs=[3]),
+                    item(3, "Two pages", old_quote, conflictsWithRefs=[4]),
+                ],
+                "questions": [question("What is the revised page count?", [3, 4])],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    (revised,) = result["items"]
+    assert revised["description"] == "Four pages"
+    assert revised["status"] == "Unclear"
+    assert revised["conflictsWith"] == []
+    assert [entry["quote"] for entry in revised["evidence"]] == [old_quote, new_quote]
+    assert result["questions"][0]["itemIds"] == [revised["itemId"]]
+
+
+def test_correction_stays_open_when_multiple_prior_counts_might_apply(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Two pages", "two pages"),
+                    item(2, "Four pages", "four pages"),
+                    item(3, "Five pages", "five pages"),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={
+            "requestText": "Use two pages. We need four pages. Actually, five pages."
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert [entry["status"] for entry in result["items"]] == ["Unclear"] * 3
+    assert [entry["conflictsWith"] for entry in result["items"]] == [["i2"], ["i1"], []]
+
+
+def test_model_links_cannot_create_a_conflict_between_distinct_named_sites(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(
+                        1,
+                        "Marketing website needs two pages",
+                        "two pages",
+                        conflictsWithRefs=[2],
+                    ),
+                    item(
+                        2,
+                        "Support website needs four pages",
+                        "four pages",
+                        conflictsWithRefs=[1],
+                    ),
+                ],
+                "questions": [question("Which page count is correct?", [1, 2])],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={
+            "requestText": "The marketing site needs two pages. The support site needs four pages."
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    assert [entry["status"] for entry in result["items"]] == ["Confirmed", "Confirmed"]
+    assert [entry["conflictsWith"] for entry in result["items"]] == [[], []]
+    assert result["questions"] == []
+
+
+def test_unspecified_distinct_site_requests_stay_unresolved_without_a_false_link(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Three-page site", "three-page website"),
+                    item(2, "Four-page site", "four-page website"),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={"requestText": "Build a three-page website. Build a four-page website."},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert [entry["status"] for entry in result["items"]] == ["Unclear", "Unclear"]
+    assert [entry["conflictsWith"] for entry in result["items"]] == [[], []]
+
+
+def test_separate_contact_form_is_not_demoted_by_a_payments_exclusion(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Include payments", "payments", category="feature"),
+                    item(
+                        2,
+                        "Include a contact form",
+                        "a contact form",
+                        category="feature",
+                    ),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={
+            "requestText": "Build a site with no payments and include a contact form."
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert [entry["status"] for entry in result["items"]] == ["Unclear", "Confirmed"]
+
+
+@pytest.mark.parametrize(
+    ("source_phrase", "expected"),
+    [("We need it ASAP", "Unclear"), ("We need it ASAP, by 1 June 2027", "Confirmed")],
+)
+def test_sentence_length_vague_date_quote_is_checked_without_demoting_an_exact_date(
+    fake_groq, source_phrase: str, expected: str
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [item(1, source_phrase, source_phrase, category="date")],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST", "/analyze", json={"requestText": f"Build a site. {source_phrase}."}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["items"][0]["status"] == expected
+    assert result["items"][0]["evidence"][0]["quote"] == source_phrase
+
+
+def test_equivalent_questions_share_a_date_decision_without_merging_distinct_events(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Project timeline", category="date"),
+                    item(2, "Asset handoff timeline", category="date"),
+                ],
+                "questions": [
+                    question("When is delivery?", [1]),
+                    question("What is the exact delivery date?", [1]),
+                    question("When is the launch?", [1]),
+                    question("What is the delivery deadline?", [1]),
+                    question("What is the delivery date?", [2]),
+                ],
+            }
+        )
+    )
+    response = send_request(
+        "POST", "/analyze", json={"requestText": "Build a site and send the assets."}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert [(entry["text"], entry["itemIds"]) for entry in result["questions"]] == [
+        ("When is delivery?", ["i1"]),
+        ("When is the launch?", ["i1"]),
+        ("What is the delivery deadline?", ["i1"]),
+        ("What is the delivery date?", ["i2"]),
+    ]
+    assert any(
+        "repeats a date decision" in warning for warning in result["validationWarnings"]
+    )
+
+
+@pytest.mark.parametrize(
+    ("alternative", "description", "expected_status"),
+    [
+        ("If we secure funding, use four pages.", "Use four pages", "Unclear"),
+        (
+            "If we secure funding, use four pages.",
+            "Use four pages if we secure funding",
+            "Confirmed",
+        ),
+        ("Do not use four pages.", "Use four pages", "Unclear"),
+        ("Do not use four pages.", "Do not use four pages", "Confirmed"),
+        ("Use up to four pages.", "Use four pages", "Unclear"),
+        (
+            "Use four pages for the onboarding guide.",
+            "Guide needs four pages",
+            "Confirmed",
+        ),
+    ],
+)
+def test_page_counts_for_qualifiers_and_other_deliverables_do_not_link(
+    fake_groq, alternative: str, description: str, expected_status: str
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Two-page site", "two-page site"),
+                    item(2, description, "four pages"),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={"requestText": f"Build a two-page site. {alternative}"},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert [entry["status"] for entry in result["items"]] == [
+        "Confirmed",
+        expected_status,
+    ]
+    assert [entry["conflictsWith"] for entry in result["items"]] == [[], []]
+    assert result["questions"] == []
+
+
+def test_quarantined_missing_claim_does_not_suppress_an_independently_verified_gap(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Three-page website", "three-page website"),
+                    item(2, "Include Home page", "Home"),
+                    item(3, "Include Contact page", "Contact"),
+                    item(
+                        4,
+                        "Third page is Pricing",
+                        "unsupported claim",
+                        status="Missing",
+                        impact="Pricing needs a calculator.",
+                    ),
+                ],
+                "questions": [question("Can you provide the pricing?", [4])],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={"requestText": "Build a three-page website with Home and Contact."},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    quarantined, missing = result["items"][-2:]
+    assert quarantined["reviewState"] == "Evidence error"
+    assert quarantined["evidence"] == []
+    assert quarantined["impact"] is None
+    assert missing["status"] == "Missing"
+    assert missing["reviewState"] == "Needs review"
+    assert result["questions"][0]["itemIds"] == [missing["itemId"]]
+    assert "Pricing" not in str(result["brief"])
+
+
+def test_clarification_priority_is_set_before_the_cap_and_dedupes_punctuation(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Three-page website", "three-page website"),
+                    item(2, "Include Home page", "Home"),
+                    item(3, "Include Contact page", "Contact"),
+                    item(
+                        4,
+                        "Visual direction",
+                        "modern",
+                        status="Unclear",
+                        category="constraint",
+                    ),
+                    item(5, "Website deadline", "ASAP", category="date"),
+                ],
+                "questions": [
+                    question("Could you share visual references?", [4]),
+                    question(" Could you share visual references ! ", [4]),
+                    question("What spacing do you prefer?", [4]),
+                    question("What typeface do you prefer?", [4]),
+                    question("How much illustration do you want?", [4]),
+                    question("Which color palette should we use?", [4]),
+                    question("What is the latest acceptable launch date?", [5]),
+                ],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={
+            "requestText": "Build a modern three-page website with Home and Contact. Launch ASAP."
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["items"][4]["status"] == "Unclear"
+    questions = result["questions"]
+    assert len(questions) == 5
+    assert [entry["itemIds"] for entry in questions[:2]] == [["i6"], ["i5"]]
+    assert [entry["order"] for entry in questions] == [1, 2, 3, 4, 5]
+    assert questions[2]["text"] == "Could you share visual references?"
+    assert any("duplicated" in entry for entry in result["validationWarnings"])
+    assert any("Lower-priority" in entry for entry in result["validationWarnings"])
+
+
+@pytest.mark.parametrize("quote", ["modern three-page website", "three-page website"])
+def test_confirmed_page_total_with_embedded_unresolved_qualifier_needs_review(
+    fake_groq, quote: str
+) -> None:
+    source = "Build a modern three-page website with Home and Contact."
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Build a modern three-page website", quote),
+                    item(
+                        2,
+                        "Design should be modern",
+                        "modern",
+                        status="Unclear",
+                        category="constraint",
+                    ),
+                    item(3, "Include Home page", "Home"),
+                    item(4, "Include Contact page", "Contact"),
+                ],
+                "questions": [question("What does modern mean for this design?", [2])],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    result = response.json()
+    mixed, qualifier, home, contact, gap = result["items"]
+    assert result["analysisStatus"] == "partial"
+    assert mixed["status"] == "Unclear"
+    assert mixed["reviewState"] == "Needs review"
+    assert mixed["description"] == "Build a modern three-page website"
+    assert mixed["evidence"][0]["quote"] == quote
+    assert [qualifier["status"], home["status"], contact["status"], gap["status"]] == [
+        "Unclear",
+        "Confirmed",
+        "Confirmed",
+        "Missing",
+    ]
+    assert [entry["itemIds"] for entry in result["questions"]] == [
+        [gap["itemId"]],
+        [qualifier["itemId"]],
+    ]
+
+
+def test_repeated_qualifier_elsewhere_does_not_demote_a_distinct_commitment(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Design the Modern logo", "Modern logo"),
+                    item(
+                        2,
+                        "Use a modern website style",
+                        "modern",
+                        status="Unclear",
+                        category="constraint",
+                    ),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={"requestText": "Design the Modern logo. Use a modern website style."},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "complete"
+    assert [entry["status"] for entry in result["items"]] == ["Confirmed", "Unclear"]
+
+
+def test_complete_usable_envelope_at_token_limit_is_partial_without_a_second_call(
+    fake_groq,
+) -> None:
+    requests = fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Build Home", "Home"),
+                    item(2, "Build Account", "Account"),
+                ],
+                "questions": [],
+            },
+            finish_reason="length",
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == 200
+    assert len(requests) == 1
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    first, second = result["items"]
+    assert first["reviewState"] == "Needs review"
+    assert second["reviewState"] == "Evidence error"
+    assert any("output limit" in entry for entry in result["validationWarnings"])
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"items":[{"description":"private provider output"}',
+        {"items": [item(1, "Build Account", "Account")], "questions": []},
+    ],
+)
+def test_token_limit_keeps_sanitized_error_when_no_usable_record_survives(
+    fake_groq, body
+) -> None:
+    requests = fake_groq(lambda _: completion(body, finish_reason="length"))
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == 502
+    assert len(requests) == 1
+    assert response.json()["error"]["code"] == "INVALID_STRUCTURED_RESPONSE"
+    assert "private provider output" not in response.text
+
+
+def test_style_question_does_not_hide_a_missing_page_identity(fake_groq) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Three-page website", "three-page website"),
+                    item(2, "Home page", "Home"),
+                    item(3, "Contact page", "Contact"),
+                    item(
+                        4,
+                        "Modern visual style needs definition",
+                        "modern",
+                        status="Unclear",
+                        category="constraint",
+                    ),
+                ],
+                "questions": [
+                    question("Which pages should use the modern visual style?", [4])
+                ],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={
+            "requestText": "Build a modern three-page website with Home and Contact."
+        },
+    )
+    assert response.status_code == 200
+    result = response.json()
+    gap = result["items"][-1]
+    assert gap["status"] == "Missing"
+    assert gap["description"] == "Identity of the remaining page"
+    assert any(
+        question["itemIds"] == [gap["itemId"]] for question in result["questions"]
+    )
+
+
+def test_copy_owner_is_not_a_page_total_conflict(fake_groq) -> None:
+    source = (
+        "I'll supply copy for the three-page Alpha site and the four-page Beta site."
+    )
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(
+                        1,
+                        "Client will supply copy for both websites",
+                        source,
+                        category="responsibility",
+                    )
+                ],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["items"][0]["status"] == "Confirmed"
+    assert result["items"][0]["reviewState"] == "Needs review"

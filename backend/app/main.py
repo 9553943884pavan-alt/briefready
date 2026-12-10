@@ -103,5 +103,7 @@ async def analyze(payload: AnalysisRequest, request: Request) -> AnalysisRespons
             400, "INVALID_INPUT", "The request contains invalid Unicode."
         ) from None
 
-    output = await extract(getattr(request.app.state, "groq", None), source)
-    return validate_analysis(source, output)
+    output, token_limit_reached = await extract(
+        getattr(request.app.state, "groq", None), source
+    )
+    return validate_analysis(source, output, token_limit_reached=token_limit_reached)

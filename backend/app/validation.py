@@ -1,9 +1,26 @@
 import re
 from collections import Counter
+from itertools import combinations
 
 from pydantic import ValidationError
 
 from .errors import InvalidStructuredResponse
+from .page_scope import (
+    CLAUSE_BOUNDARY,
+    CONDITION,
+    COUNT_TOKEN,
+    NEGATION,
+    PAGE_COUNT,
+    QUALIFIED_TOTAL,
+    SITE_MODIFIERS,
+    PageTotal,
+    count_value,
+    follows_condition_heading,
+    group_page_total_proposals,
+    page_counts,
+    qualified_page_total,
+    qualifier_context,
+)
 from .provider import GROQ_MODEL
 from .schemas import (
     AnalysisResponse,
@@ -20,26 +37,6 @@ from .schemas import (
 )
 
 MAX_QUESTIONS = 5
-COUNT_WORDS = {
-    word: count
-    for count, word in enumerate(
-        (
-            "zero",
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
-        )
-    )
-}
-COUNT_TOKEN = rf"[0-9]{{1,6}}|{'|'.join(COUNT_WORDS)}"
-PAGE_COUNT = re.compile(rf"\b({COUNT_TOKEN})[ -]+pages?\b", re.IGNORECASE)
 PAGE_LIST_INTRO = re.compile(
     rf"\b(?:(?<![0-9.,])(?:{COUNT_TOKEN})[ -]+page[ \t]+(?:website|site)"
     r"[ \t]+(?:with|including|containing)|"
@@ -59,18 +56,31 @@ OPEN_PAGE_CUE = re.compile(
     r"eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th))\b",
     re.IGNORECASE,
 )
-QUALIFIED_TOTAL = re.compile(
-    r"\b(?:or|at least|at most|up to|minimum|maximum|roughly|about)\b", re.IGNORECASE
+VAGUE_DATE_WORDS = (
+    r"asap|soon|as soon as possible|whenever possible|at your earliest convenience"
 )
-NEGATION = re.compile(
-    r"\b(?:no|not|never|without|exclude[sd]?|omit(?:ted)?|skip(?:ped)?|cannot|can['’]t|don['’]t)\b",
+VAGUE_DATE = re.compile(
+    r"^(?:(?:(?:i|we)\s+)?(?:need|want)(?:\s+(?:it|this))?(?:\s+(?:done|delivered|launched))?\s+|"
+    r"(?:(?:the\s+)?(?:launch|delivery|deadline)\s+(?:is\s+)?))?"
+    rf"(?:{VAGUE_DATE_WORDS})$",
     re.IGNORECASE,
 )
-CONDITION = re.compile(
-    r"\b(?:if|unless|provided that|subject to|only after|depends on)\b",
+VAGUE_QUALIFIER = re.compile(
+    rf"\b(?:{VAGUE_DATE_WORDS}|{SITE_MODIFIERS})\b",
     re.IGNORECASE,
 )
-CLAUSE_BOUNDARY = re.compile(r"[.!?;\r\n]")
+DATE_EVENTS = r"delivery|launch|start|handoff|approval|review|completion"
+EVENT_DATE_DECISION = re.compile(
+    rf"^(?:when is (?:the )?(?P<when>{DATE_EVENTS})|"
+    rf"what is (?:the )?(?:exact |target )?(?P<what>{DATE_EVENTS}) date)$"
+)
+EVENT_DEADLINE_DECISION = re.compile(
+    rf"^(?:when is (?:the )?(?P<when>{DATE_EVENTS}) due|"
+    rf"what is (?:the )?(?P<what>{DATE_EVENTS}) deadline)$"
+)
+GENERAL_DEADLINE = re.compile(
+    r"^(?:when (?:is it due|do you need it)|what is (?:the )?(?:due date|deadline))$"
+)
 
 
 def locate_evidence(source: str, raw_evidence: object) -> Evidence:
@@ -89,14 +99,6 @@ def locate_evidence(source: str, raw_evidence: object) -> Evidence:
         occurrence=evidence.occurrence,
         span=Span(start=start, end=end),
     )
-
-
-def page_counts(text: str) -> set[int]:
-    counts = set()
-    for match in PAGE_COUNT.finditer(text):
-        value = match.group(1).lower()
-        counts.add(COUNT_WORDS[value] if value in COUNT_WORDS else int(value))
-    return counts
 
 
 def all_names_have_page_records(
@@ -144,8 +146,7 @@ def add_incomplete_page_list_gap(
     ):
         return
     total_match = totals[0]
-    value = total_match.group(1).lower()
-    total = COUNT_WORDS[value] if value in COUNT_WORDS else int(value)
+    total = count_value(total_match.group(1))
     left = CLAUSE_BOUNDARY.split(source[: intro.start()])[-1]
     enumeration = CLAUSE_BOUNDARY.split(source[intro.end() :], maxsplit=1)[0]
     end = intro.end() + len(enumeration)
@@ -184,15 +185,18 @@ def add_incomplete_page_list_gap(
         return
     if not all_names_have_page_records(source, intro.end(), end, names, items):
         return
-    unresolved_text = [item.description for item in items if item.status != "Confirmed"]
-    unresolved_text.extend(question.text for question in questions)
+    # A question can mention pages for a different decision, such as visual style.
+    # Only an actual unresolved page-identity record suppresses this gap.
     if any(
-        PAGE_WORD.search(text) and OPEN_PAGE_CUE.search(text)
-        for text in unresolved_text
+        item.status != "Confirmed"
+        and item.reviewState != "Evidence error"
+        and PAGE_WORD.search(item.description)
+        and OPEN_PAGE_CUE.search(item.description)
+        for item in items
     ):
         return
 
-    item_id = f"i{len(items) + 1}"
+    item_id = f"i{max(int(item.itemId[1:]) for item in items) + 1}"
     remaining = "page" if total - len(names) == 1 else "pages"
     impact = "The stated page total exceeds the number of pages named in the list."
     items.append(
@@ -205,18 +209,16 @@ def add_incomplete_page_list_gap(
             impact=impact,
         )
     )
-    if len(questions) < MAX_QUESTIONS:
-        order = len(questions) + 1
-        questions.append(
-            Question(
-                questionId=f"q{order}",
-                text=f"What should the remaining {remaining} be?",
-                itemIds=[item_id],
-                impactArea="deliverable",
-                impactReason=impact,
-                order=order,
-            )
+    questions.append(
+        Question(
+            questionId="q0",
+            text=f"What should the remaining {remaining} be?",
+            itemIds=[item_id],
+            impactArea="deliverable",
+            impactReason=impact,
+            order=0,
         )
+    )
 
 
 def review_qualifiers(source: str, item: Item, warnings: list[str]) -> None:
@@ -224,36 +226,101 @@ def review_qualifiers(source: str, item: Item, warnings: list[str]) -> None:
         return
     quotes = "\n".join(evidence.quote for evidence in item.evidence)
     # A short quote can omit a condition or exclusion elsewhere in its clause.
-    contexts = []
-    for evidence in item.evidence:
-        start, end = evidence.span.start, evidence.span.end
-        prefix = CLAUSE_BOUNDARY.split(source[max(0, start - 100) : start])[-1]
-        suffix = ""
-        if not CLAUSE_BOUNDARY.fullmatch(evidence.quote[-1]):
-            suffix = CLAUSE_BOUNDARY.split(source[end : end + 100], maxsplit=1)[0]
-        contexts.append(prefix + evidence.quote + suffix)
-    context = "\n".join(contexts)
+    context = "\n".join(
+        qualifier_context(source, evidence.span.start, evidence.span.end)
+        for evidence in item.evidence
+    )
     quoted_counts = page_counts(quotes)
     description_counts = page_counts(item.description)
-    if len(quoted_counts) > 1 or (
-        quoted_counts
-        and description_counts
-        and not description_counts.issubset(quoted_counts)
+    if description_counts and (
+        len(quoted_counts) > 1 or not description_counts.issubset(quoted_counts)
     ):
         item.status = "Unclear"
         warnings.append(
             f"{item.itemId} needs review because its page count or precedence is uncertain."
         )
-    elif NEGATION.search(context) and not NEGATION.search(item.description):
+    elif not NEGATION.search(item.description) and any(
+        NEGATION.search(
+            qualifier_context(
+                source, entry.span.start, entry.span.end, scope_negation=True
+            )
+        )
+        for entry in item.evidence
+    ):
         item.status = "Unclear"
         warnings.append(
             f"{item.itemId} needs review because its wording may omit an exclusion."
         )
-    elif CONDITION.search(context) and not CONDITION.search(item.description):
+    elif not CONDITION.search(item.description) and (
+        CONDITION.search(context)
+        or any(
+            follows_condition_heading(source, entry.span.start)
+            for entry in item.evidence
+        )
+    ):
         item.status = "Unclear"
         warnings.append(
             f"{item.itemId} needs review because its wording may omit a condition."
         )
+    elif (
+        description_counts
+        and qualified_page_total(context)
+        and not qualified_page_total(item.description)
+    ):
+        item.status = "Unclear"
+        warnings.append(
+            f"{item.itemId} needs review because its wording may omit a limit or alternative."
+        )
+    elif item.category == "date" and all(
+        VAGUE_DATE.fullmatch(evidence.quote.strip(" \t.!"))
+        for evidence in item.evidence
+    ):
+        item.status = "Unclear"
+        item.impact = item.impact or "The wording leaves the delivery date open."
+        warnings.append(f"{item.itemId} needs review because the timing is imprecise.")
+
+
+def review_embedded_qualifiers(
+    source: str, items: list[Item], warnings: list[str]
+) -> None:
+    """Keep a mixed proposal open when it repeats a nearby unresolved qualifier."""
+    unresolved_terms = [
+        (
+            match.group().casefold(),
+            evidence.span.start + match.start(),
+            evidence.span.start + match.end(),
+        )
+        for item in items
+        if item.status == "Unclear" and item.reviewState != "Evidence error"
+        for evidence in item.evidence
+        for match in VAGUE_QUALIFIER.finditer(evidence.quote)
+    ]
+    for item in items:
+        if item.status != "Confirmed":
+            continue
+        proposed_terms = {
+            match.group().casefold()
+            for match in VAGUE_QUALIFIER.finditer(item.description)
+        }
+        embedded = any(
+            term in proposed_terms
+            # Overlapping spans have an empty slice. An immediately adjacent
+            # quote may omit the qualifier while the description retains it.
+            and not source[
+                min(end, entry.span.end) : max(start, entry.span.start)
+            ].strip(" \t-,–—")
+            for term, start, end in unresolved_terms
+            for entry in item.evidence
+        )
+        if embedded:
+            item.status = "Unclear"
+            item.impact = (
+                item.impact
+                or "Review the explicit commitment together with its unresolved qualifier."
+            )
+            warnings.append(
+                f"{item.itemId} needs review because its wording includes a separately flagged qualifier."
+            )
 
 
 def validate_items(
@@ -293,9 +360,10 @@ def validate_items(
             ]
         except ValueError:
             item.reviewState = "Evidence error"
+            item.impact = None
             if item.status == "Missing":
                 warnings.append(
-                    f"{item.itemId} needs review because a quote was removed from a proposed missing decision."
+                    f"{item.itemId} needs review because evidence was supplied for a proposed missing decision."
                 )
             else:
                 item.status = "Unclear"
@@ -308,19 +376,138 @@ def validate_items(
     return items, conflicts
 
 
-def validate_conflicts(
-    items: dict[int, Item], conflicts: dict[int, list[int]], warnings: list[str]
-) -> None:
-    def link(first: Item, second: Item) -> None:
-        if second.itemId not in first.conflictsWith:
-            first.conflictsWith.append(second.itemId)
-            second.conflictsWith.append(first.itemId)
-        first.status = second.status = "Unclear"
+def link_conflict(first: Item, second: Item) -> None:
+    if second.itemId not in first.conflictsWith:
+        first.conflictsWith.append(second.itemId)
+        second.conflictsWith.append(first.itemId)
+    first.status = second.status = "Unclear"
 
-    for ref, targets in conflicts.items():
+
+def reconcile_page_totals(
+    groups: dict[str | None, list[tuple[int, PageTotal]]],
+    items: dict[int, Item],
+    warnings: list[str],
+) -> tuple[dict[int, int], list[Question]]:
+    """Apply explicit revisions before linking totals that may both be current."""
+    redirects: dict[int, int] = {}
+    questions: list[Question] = []
+    for entity, proposals in groups.items():
+        active = apply_page_corrections(
+            proposals, entity is not None, items, redirects, warnings
+        )
+        if len({total.value for _, total in active}) < 2:
+            continue
+        if entity is None:
+            for item, _ in active:
+                item.status = "Unclear"
+                item.impact = (
+                    item.impact
+                    or "Confirm which deliverable this page total applies to."
+                )
+            warnings.append(
+                "The deliverables for some page totals could not be identified."
+            )
+        else:
+            questions.append(page_conflict_question(entity, active, warnings))
+    return redirects, questions
+
+
+def apply_page_corrections(
+    proposals: list[tuple[int, PageTotal]],
+    same_scope: bool,
+    items: dict[int, Item],
+    redirects: dict[int, int],
+    warnings: list[str],
+) -> list[tuple[Item, PageTotal]]:
+    """Collapse a correction with one identifiable predecessor and retain both quotes."""
+    active: dict[int, PageTotal] = {}
+    uncertain_corrections: set[int] = set()
+    for ref, total in proposals:
+        active[ref] = total
+        if not total.correction:
+            continue
         item = items[ref]
+        item.status = "Unclear"
+        earlier_refs = [earlier for earlier in active if earlier != ref]
+        if same_scope and len(earlier_refs) == 1:
+            older_ref = earlier_refs[0]
+            older = items.pop(older_ref)
+            active.pop(older_ref)
+            redirects.update(
+                {
+                    original: ref
+                    for original, target in redirects.items()
+                    if target == older_ref
+                }
+            )
+            redirects[older_ref] = ref
+            item.evidence = [*older.evidence, *item.evidence]
+            item.impact = "A later correction revises the requested page total. Confirm which count governs the page checklist."
+        else:
+            item.impact = (
+                "The correction leaves the affected page total open for review."
+            )
+            uncertain_corrections.add(ref)
+        warnings.append(
+            f"{item.itemId} needs review because the source corrects a page total."
+        )
+    return [
+        (items[ref], total)
+        for ref, total in active.items()
+        if ref not in uncertain_corrections
+    ]
+
+
+def page_conflict_question(
+    entity: str, conflicting: list[tuple[Item, PageTotal]], warnings: list[str]
+) -> Question:
+    """Link unequal counts and give the reviewer an impact-linked question."""
+    for (item, total), (other, other_total) in combinations(conflicting, 2):
+        if total.value != other_total.value:
+            link_conflict(item, other)
+    impact = "The page count changes the deliverable list and estimate."
+    for item, _ in conflicting:
+        item.impact = item.impact or impact
+    warnings.append("Different page totals need review for the same scope.")
+    return Question(
+        questionId="q0",
+        text=(
+            f"What is the final page count for the {entity} website?"
+            if entity
+            else "What is the final page count?"
+        ),
+        itemIds=[item.itemId for item, _ in conflicting],
+        impactArea="deliverable",
+        impactReason=impact,
+        order=0,
+    )
+
+
+def validate_conflicts(
+    items: dict[int, Item],
+    conflicts: dict[int, list[int]],
+    redirects: dict[int, int],
+    named_scopes: dict[int, str],
+    warnings: list[str],
+) -> None:
+    for ref, targets in conflicts.items():
+        resolved_ref = redirects.get(ref, ref)
+        item = items[resolved_ref]
         for target_ref in dict.fromkeys(targets):
-            target = items.get(target_ref)
+            resolved_target = redirects.get(target_ref, target_ref)
+            if resolved_target == resolved_ref and target_ref != ref:
+                # An explicit correction may collapse two former proposals.
+                continue
+            first_scope, second_scope = (
+                named_scopes.get(ref),
+                named_scopes.get(target_ref),
+            )
+            if first_scope and second_scope and first_scope != second_scope:
+                warnings.append(
+                    f"A conflict link for {item.itemId} joined different named sites and was removed."
+                )
+                continue
+            target = items.get(resolved_target)
             if (
                 target is None
                 or target_ref == ref
@@ -333,20 +520,33 @@ def validate_conflicts(
                 if item.status == "Confirmed":
                     item.status = "Unclear"
                 continue
-            link(item, target)
+            link_conflict(item, target)
+
+
+def date_decision(normalized_text: str) -> str | None:
+    """Identify narrowly equivalent date questions without merging distinct events."""
+    if GENERAL_DEADLINE.fullmatch(normalized_text):
+        return "deadline"
+    for pattern, decision in (
+        (EVENT_DATE_DECISION, "date"),
+        (EVENT_DEADLINE_DECISION, "deadline"),
+    ):
+        match = pattern.fullmatch(normalized_text)
+        if match:
+            return f"{match.group('when') or match.group('what')} {decision}"
+    return None
 
 
 def validate_questions(
-    raw_questions: list[object], items: dict[int, Item], warnings: list[str]
+    raw_questions: list[object],
+    items: dict[int, Item],
+    redirects: dict[int, int],
+    warnings: list[str],
 ) -> list[Question]:
     seen_text: set[str] = set()
+    seen_date_decisions: set[tuple[frozenset[str], str]] = set()
     questions: list[Question] = []
     for index, raw_question in enumerate(raw_questions, start=1):
-        if len(questions) == MAX_QUESTIONS:
-            warnings.append(
-                "Extra clarification questions were omitted to keep the first five."
-            )
-            break
         try:
             proposed = ModelQuestion.model_validate(raw_question)
         except ValidationError:
@@ -354,13 +554,23 @@ def validate_questions(
                 f"Proposed question {index} was omitted because its fields were invalid."
             )
             continue
-        normalized = " ".join(proposed.text.casefold().split())
+        normalized = " ".join(re.findall(r"\w+", proposed.text.casefold()))
+        if not normalized:
+            warnings.append(
+                f"Proposed question {index} was omitted because it contained no words."
+            )
+            continue
         if normalized in seen_text:
             warnings.append(
                 f"Proposed question {index} was omitted because it was duplicated."
             )
             continue
-        linked_items = [items.get(ref) for ref in dict.fromkeys(proposed.itemRefs)]
+        linked_items = [
+            items.get(ref)
+            for ref in dict.fromkeys(
+                redirects.get(ref, ref) for ref in proposed.itemRefs
+            )
+        ]
         unresolved_ids = [
             item.itemId
             for item in linked_items
@@ -373,19 +583,65 @@ def validate_questions(
                 f"Proposed question {index} was omitted because its scope links were invalid."
             )
             continue
+        decision = (
+            date_decision(normalized)
+            if all(
+                item is not None and item.category == "date" for item in linked_items
+            )
+            else None
+        )
+        if decision is not None:
+            key = (frozenset(unresolved_ids), decision)
+            if key in seen_date_decisions:
+                warnings.append(
+                    f"Proposed question {index} was omitted because it repeats a date decision."
+                )
+                continue
+            seen_date_decisions.add(key)
         seen_text.add(normalized)
-        order = len(questions) + 1
         questions.append(
             Question(
-                questionId=f"q{order}",
+                questionId="q0",
                 text=proposed.text,
                 itemIds=unresolved_ids,
                 impactArea=proposed.impactArea,
                 impactReason=proposed.impactReason,
-                order=order,
+                order=0,
             )
         )
     return questions
+
+
+def prioritize_questions(
+    questions: list[Question], items: list[Item], warnings: list[str]
+) -> list[Question]:
+    by_id = {item.itemId: item for item in items}
+
+    def priority(question: Question) -> int:
+        linked = [by_id[item_id] for item_id in question.itemIds]
+        if any(item.conflictsWith for item in linked):
+            return 0
+        categories = {item.category for item in linked}
+        if "deliverable" in categories or question.impactArea == "deliverable":
+            return 1
+        if categories & {"date", "responsibility"} or question.impactArea in {
+            "schedule",
+            "responsibility",
+        }:
+            return 2
+        if categories & {"feature", "constraint"} or question.impactArea == "scope":
+            return 3
+        return 4
+
+    if len(questions) > MAX_QUESTIONS:
+        warnings.append(
+            "Lower-priority clarification questions were omitted to keep five."
+        )
+    ranked = sorted(questions, key=priority)[:MAX_QUESTIONS]
+    for order, question in enumerate(ranked, 1):
+        question.questionId = f"q{order}"
+        question.order = order
+    return ranked
 
 
 def initial_view(items: list[Item]) -> View:
@@ -393,7 +649,9 @@ def initial_view(items: list[Item]) -> View:
     for item in items:
         if item.reviewState == "Evidence error":
             rows.append(
-                ViewRow(itemId=item.itemId, text="To be confirmed", copyEligible=False)
+                ViewRow(
+                    itemId=item.itemId, text="Unverified proposal", copyEligible=False
+                )
             )
         elif item.status == "Confirmed":
             rows.append(
@@ -410,7 +668,9 @@ def initial_view(items: list[Item]) -> View:
     return View(rows=rows)
 
 
-def validate_analysis(source: str, model_output: str) -> AnalysisResponse:
+def validate_analysis(
+    source: str, model_output: str, *, token_limit_reached: bool = False
+) -> AnalysisResponse:
     try:
         envelope = ModelEnvelopeCandidate.model_validate_json(model_output)
     except ValidationError:
@@ -420,10 +680,32 @@ def validate_analysis(source: str, model_output: str) -> AnalysisResponse:
     items, conflicts = validate_items(source, envelope.items, warnings)
     if envelope.items and not items:
         raise InvalidStructuredResponse()
-    validate_conflicts(items, conflicts, warnings)
-    questions = validate_questions(envelope.questions, items, warnings)
+    if token_limit_reached:
+        if not any(item.reviewState == "Needs review" for item in items.values()):
+            raise InvalidStructuredResponse()
+        warnings.append(
+            "The analysis reached its output limit. Some requirements or questions may be missing."
+        )
+    page_groups = group_page_total_proposals(source, items)
+    redirects, page_questions = reconcile_page_totals(page_groups, items, warnings)
+    named_scopes = {
+        ref: entity
+        for entity, totals in page_groups.items()
+        if entity
+        for ref, _ in totals
+    }
+    validate_conflicts(items, conflicts, redirects, named_scopes, warnings)
+    questions = validate_questions(envelope.questions, items, redirects, warnings)
+    for question in page_questions:
+        if not any(
+            set(question.itemIds).intersection(existing.itemIds)
+            for existing in questions
+        ):
+            questions.append(question)
     item_list = list(items.values())
     add_incomplete_page_list_gap(source, item_list, questions)
+    review_embedded_qualifiers(source, item_list, warnings)
+    questions = prioritize_questions(questions, item_list, warnings)
     return AnalysisResponse(
         analysisStatus="partial" if warnings else "complete",
         modelUsed=GROQ_MODEL,
