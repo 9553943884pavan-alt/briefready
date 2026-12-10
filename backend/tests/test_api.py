@@ -1,0 +1,636 @@
+import asyncio
+import json
+from collections.abc import Callable
+
+import httpx
+import pytest
+from groq import AsyncGroq
+
+from app import provider
+from app.main import app
+
+PLACEHOLDER = "replace_with_your_groq_free_key"
+SYNTHETIC_KEY = "synthetic-key-for-unit-tests"
+SECRET_PROVIDER_DETAIL = "synthetic provider diagnostic that must stay private"
+
+
+def send_request(method: str, path: str, **kwargs) -> httpx.Response:
+    async def request() -> httpx.Response:
+        async with (
+            provider.groq_lifespan(app),
+            httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://app"
+            ) as client,
+        ):
+            return await client.request(method, path, **kwargs)
+
+    return asyncio.run(request())
+
+
+@pytest.fixture(autouse=True)
+def isolate_key(monkeypatch) -> None:
+    monkeypatch.setenv("GROQ_API_KEY", PLACEHOLDER)
+
+
+@pytest.fixture
+def fake_groq(monkeypatch):
+    def install(
+        handler: Callable[[httpx.Request], httpx.Response],
+    ) -> list[httpx.Request]:
+        requests = []
+
+        def record(request: httpx.Request) -> httpx.Response:
+            requests.append(request)
+            return handler(request)
+
+        def build_client(**options) -> AsyncGroq:
+            assert options["max_retries"] == 0
+            return AsyncGroq(
+                **options,
+                http_client=httpx.AsyncClient(transport=httpx.MockTransport(record)),
+            )
+
+        monkeypatch.setenv("GROQ_API_KEY", SYNTHETIC_KEY)
+        monkeypatch.setattr(provider, "AsyncGroq", build_client)
+        return requests
+
+    return install
+
+
+def completion(content: dict | str, finish_reason: str = "stop") -> httpx.Response:
+    return httpx.Response(
+        200,
+        json={
+            "id": "synthetic-completion",
+            "object": "chat.completion",
+            "created": 1,
+            "model": provider.GROQ_MODEL,
+            "choices": [
+                {
+                    "index": 0,
+                    "finish_reason": finish_reason,
+                    "message": {
+                        "role": "assistant",
+                        "content": content
+                        if isinstance(content, str)
+                        else json.dumps(content),
+                    },
+                }
+            ],
+        },
+    )
+
+
+def item(ref: int, description: str, quote: str | None = None, **overrides) -> dict:
+    return {
+        "ref": ref,
+        "description": description,
+        "category": "deliverable",
+        "status": "Confirmed" if quote else "Missing",
+        "evidence": [{"quote": quote, "occurrence": 0}] if quote else [],
+        "conflictsWithRefs": [],
+        "impact": None,
+        **overrides,
+    }
+
+
+def question(text: str, refs: list[int]) -> dict:
+    return {
+        "text": text,
+        "itemRefs": refs,
+        "impactArea": "scope",
+        "impactReason": "The deliverable could change.",
+    }
+
+
+def test_health_and_missing_configuration() -> None:
+    assert send_request("GET", "/health").json() == {"status": "ok"}
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "API_NOT_CONFIGURED"
+    assert "Build Home." not in response.text
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "code"),
+    [
+        (b'{"requestText":', 400, "INVALID_INPUT"),
+        (b'{"requestText":12}', 400, "INVALID_INPUT"),
+        (b'{"requestText":"\\ud800"}', 400, "INVALID_INPUT"),
+        (b'{"requestText":" \\t\\n"}', 422, "EMPTY_INPUT"),
+        (
+            json.dumps({"requestText": "✨" * 8001}, ensure_ascii=False).encode(),
+            422,
+            "TEXT_TOO_LONG",
+        ),
+        (json.dumps({"requestText": "x" * 65536}).encode(), 413, "INPUT_TOO_LARGE"),
+    ],
+)
+def test_invalid_inputs(body: bytes, status: int, code: str) -> None:
+    response = send_request(
+        "POST",
+        "/analyze",
+        content=body,
+        headers={"Content-Type": "application/json", "Origin": "http://localhost:5173"},
+    )
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    assert response.headers["Access-Control-Allow-Origin"] == "http://localhost:5173"
+
+
+def test_streamed_body_limit_rejects_bytes_without_content_length() -> None:
+    async def oversized_body():
+        yield b'{"requestText":"' + b"x" * 32_768
+        yield b"x" * 32_768 + b'"}'
+
+    response = send_request(
+        "POST",
+        "/analyze",
+        content=oversized_body(),
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "INPUT_TOO_LARGE"
+
+
+def test_one_strict_call_preserves_source_and_overlapping_unicode_offsets(
+    fake_groq,
+) -> None:
+    source = "  🛠 e\u0301\r\nababa and contact.\r\n"
+    requests = fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(
+                        17,
+                        "Build the overlapping item",
+                        evidence=[{"quote": "aba", "occurrence": 1}],
+                        status="Confirmed",
+                    ),
+                    item(91, "Target date"),
+                ],
+                "questions": [question("What is the target date?", [91])],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    assert len(requests) == 1
+    assert requests[0].url.path == "/openai/v1/chat/completions"
+    request_payload = json.loads(requests[0].content)
+    assert request_payload["model"] == "openai/gpt-oss-120b"
+    assert request_payload["response_format"]["type"] == "json_schema"
+    assert request_payload["response_format"]["json_schema"]["strict"] is True
+    assert (
+        json.loads(request_payload["messages"][1]["content"])["requestText"] == source
+    )
+
+    analysis = response.json()
+    assert analysis["analysisStatus"] == "complete"
+    assert analysis["providerUsed"] == "groq"
+    assert analysis["modelUsed"] == "openai/gpt-oss-120b"
+    assert analysis["sourceText"] == source
+    assert analysis["items"][0]["reviewState"] == "Needs review"
+    evidence = analysis["items"][0]["evidence"][0]
+    assert evidence == {
+        "quote": "aba",
+        "occurrence": 1,
+        "span": {"start": 10, "end": 13},
+    }
+    assert (
+        source[evidence["span"]["start"] : evidence["span"]["end"]] == evidence["quote"]
+    )
+    assert analysis["questions"][0]["itemIds"] == ["i2"]
+    assert analysis["brief"]["rows"][0]["copyEligible"] is False
+    assert analysis["checklist"]["rows"][1]["text"] == "Target date: To be confirmed"
+
+
+def test_partial_records_and_questions_keep_valid_siblings(fake_groq) -> None:
+    requests = fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(12, "Build Home", "Home"),
+                    item(13, "Build About", "About"),
+                    item(14, "Use Contact", "Contact", evidence=[{"quote": "Contact"}]),
+                    item(
+                        15, "Untrusted proposed fields", "Home", sourceText="fabricated"
+                    ),
+                    item(21, "Target date"),
+                ],
+                "questions": [
+                    question("When is it due?", [21]),
+                    question(" when IS  it due? ", [21]),
+                    question("Which contact detail did you intend?", [14]),
+                    question("Did you want the homepage?", [12]),
+                    question("Can you clarify the omitted record?", [15]),
+                ],
+            }
+        )
+    )
+    response = send_request(
+        "POST", "/analyze", json={"requestText": "Build Home and Contact."}
+    )
+    assert response.status_code == 200
+    assert len(requests) == 1
+    analysis = response.json()
+    assert analysis["analysisStatus"] == "partial"
+    assert len(analysis["items"]) == 4
+    assert analysis["items"][0]["status"] == "Confirmed"
+    for invalid in analysis["items"][1:3]:
+        assert invalid["status"] == "Unclear"
+        assert invalid["reviewState"] == "Evidence error"
+        assert invalid["evidence"] == []
+    assert analysis["checklist"]["rows"][1]["copyEligible"] is False
+    assert [entry["itemIds"] for entry in analysis["questions"]] == [["i4"]]
+    assert len(analysis["validationWarnings"]) == 7
+    assert all(
+        "fabricated" not in warning for warning in analysis["validationWarnings"]
+    )
+
+
+def test_scope_qualifiers_and_conflicts_require_review(fake_groq) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Enable payments", "payments", category="feature"),
+                    item(2, "Blog included", "add a blog", category="feature"),
+                    item(3, "Two pages", "two pages", conflictsWithRefs=[4]),
+                    item(4, "Four pages", "four pages"),
+                    item(5, "Six pages", "three pages"),
+                ],
+                "questions": [question("Which page count should we use?", [3, 4])],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={
+            "requestText": (
+                "No payments. If approved, add a blog. Use two pages or four pages. A note says three pages."
+            )
+        },
+    )
+    assert response.status_code == 200
+    analysis = response.json()
+    assert all(entry["status"] == "Unclear" for entry in analysis["items"])
+    assert "i4" in analysis["items"][2]["conflictsWith"]
+    assert "i3" in analysis["items"][3]["conflictsWith"]
+    assert all(entry["reviewState"] == "Needs review" for entry in analysis["items"])
+    assert analysis["questions"][0]["itemIds"] == ["i3", "i4"]
+
+
+@pytest.mark.parametrize(
+    ("source", "quote", "status"),
+    [
+        ("Build a blog if the launch is approved.", "Build a blog", "Unclear"),
+        ("Build a blog. If approved, add payments.", "Build a blog.", "Confirmed"),
+    ],
+)
+def test_condition_after_quote_is_scoped_to_the_commitment(
+    fake_groq, source, quote, status
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [item(1, "Build a blog", quote, category="feature")],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["items"][0]["status"] == status
+    assert result["items"][0]["evidence"][0]["quote"] == quote
+    assert bool(result["validationWarnings"]) == (status == "Unclear")
+
+
+def test_distinct_deliverables_with_different_page_counts_do_not_auto_conflict(
+    fake_groq,
+) -> None:
+    marketing = "The marketing site needs three pages."
+    support = "The support site needs two pages."
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [item(1, marketing, marketing), item(2, support, support)],
+                "questions": [],
+            }
+        )
+    )
+    response = send_request(
+        "POST", "/analyze", json={"requestText": f"{marketing} {support}"}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "complete"
+    assert [entry["status"] for entry in result["items"]] == ["Confirmed", "Confirmed"]
+    assert [entry["conflictsWith"] for entry in result["items"]] == [[], []]
+
+
+@pytest.mark.parametrize(
+    ("source", "totals", "named_pages", "expect_gap"),
+    [
+        (
+            "Build a three-page site with Overview, About and Support.",
+            ["three-page site"],
+            ["Overview", "About", "Support"],
+            False,
+        ),
+        (
+            "Build a three-page site with Overview, About and Support.",
+            ["three-page site"],
+            ["Overview", "About"],
+            False,
+        ),
+        (
+            "Build a three-page site including Overview and About. We need it soon.",
+            ["three-page site"],
+            ["Overview", "About"],
+            True,
+        ),
+        (
+            "Build a website with four pages: Overview and Jobs.",
+            ["website with four pages"],
+            ["Overview", "Jobs"],
+            True,
+        ),
+        (
+            "Build a four-page site with Overview and Jobs. Build a two-page support site.",
+            ["four-page site", "two-page support site"],
+            ["Overview", "Jobs"],
+            False,
+        ),
+        (
+            "Build a three-page site with Overview and Jobs. Add Support too.",
+            ["three-page site"],
+            ["Overview", "Jobs", "Support"],
+            False,
+        ),
+        ("Build a site with Overview and Jobs.", [], ["Overview", "Jobs"], False),
+    ],
+)
+def test_incomplete_page_list_requires_one_total_and_exactly_supported_names(
+    fake_groq, source, totals, named_pages, expect_gap
+) -> None:
+    proposed = [
+        item(index, f"Build {total}", total) for index, total in enumerate(totals, 1)
+    ]
+    proposed.extend(
+        item(index, f"Include the {name} page", name)
+        for index, name in enumerate(named_pages, len(totals) + 1)
+    )
+    fake_groq(lambda _: completion({"items": proposed, "questions": []}))
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    result = response.json()
+    missing = [entry for entry in result["items"] if entry["status"] == "Missing"]
+    if expect_gap:
+        assert len(missing) == 1
+        assert missing[0]["evidence"] == []
+        assert missing[0]["reviewState"] == "Needs review"
+        assert result["questions"][0]["itemIds"] == [missing[0]["itemId"]]
+        assert "To be confirmed" in result["brief"]["rows"][-1]["text"]
+    else:
+        assert not missing
+        assert result["questions"] == []
+
+
+def test_incomplete_page_list_does_not_duplicate_model_gap_or_question(
+    fake_groq,
+) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Build a three-page website", "three-page website"),
+                    item(2, "Include an Overview page", "Overview"),
+                    item(3, "Include a Jobs page", "Jobs"),
+                    item(4, "Third page selection"),
+                ],
+                "questions": [question("Which page should be the third?", [4])],
+            }
+        )
+    )
+    response = send_request(
+        "POST",
+        "/analyze",
+        json={"requestText": "Build a three-page website with Overview and Jobs."},
+    )
+    assert response.status_code == 200
+    result = response.json()
+    missing = [entry for entry in result["items"] if entry["status"] == "Missing"]
+    assert [entry["description"] for entry in missing] == ["Third page selection"]
+    assert [entry["text"] for entry in result["questions"]] == [
+        "Which page should be the third?"
+    ]
+
+
+def test_missing_item_with_evidence_stays_an_unresolved_decision(fake_groq) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(7, "Shipping destination", "Ship the order", status="Missing")
+                ],
+                "questions": [question("Where should the order go?", [7])],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": "Ship the order."})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    assert result["items"][0]["status"] == "Missing"
+    assert result["items"][0]["reviewState"] == "Evidence error"
+    assert result["items"][0]["evidence"] == []
+    assert len(result["validationWarnings"]) == 2
+    assert result["questions"] == []
+    placeholder = {"itemId": "i1", "text": "To be confirmed", "copyEligible": False}
+    assert result["brief"]["rows"] == [placeholder]
+    assert result["checklist"]["rows"] == [placeholder]
+
+
+def test_question_with_invalid_and_valid_scope_links_is_omitted(fake_groq) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Build Home", "Home"),
+                    item(2, "Include Stripe integration", "Stripe"),
+                    item(3, "Delivery destination"),
+                    item(4, "Delivery timing", "soon", status="Unclear"),
+                ],
+                "questions": [
+                    question("When can we deliver the Stripe integration?", [2, 3]),
+                    question("When is delivery?", [4]),
+                ],
+            }
+        )
+    )
+    response = send_request(
+        "POST", "/analyze", json={"requestText": "Build Home soon."}
+    )
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    assert [entry["itemIds"] for entry in result["questions"]] == [["i4"]]
+    assert (
+        "Proposed question 1 was omitted because its scope links were invalid."
+        in result["validationWarnings"]
+    )
+
+
+def test_separate_commitments_and_open_decisions_keep_their_status(fake_groq) -> None:
+    source = "Package six premium samples with labels. I’ll supply the labels soon."
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Package six samples", "six premium samples"),
+                    item(2, "Include labels", "with labels"),
+                    item(
+                        3,
+                        "Client provides labels",
+                        "I’ll supply the labels",
+                        category="responsibility",
+                    ),
+                    item(4, "Sample quality standard", "premium", status="Unclear"),
+                    item(
+                        5,
+                        "Label delivery timing",
+                        "soon",
+                        category="date",
+                        status="Unclear",
+                    ),
+                    item(6, "Sample selection"),
+                ],
+                "questions": [
+                    question("Which samples should be packaged?", [6]),
+                    question("When will the labels arrive?", [5]),
+                ],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": source})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "complete"
+    assert [entry["status"] for entry in result["items"]] == [
+        "Confirmed",
+        "Confirmed",
+        "Confirmed",
+        "Unclear",
+        "Unclear",
+        "Missing",
+    ]
+    assert result["items"][2]["evidence"][0]["quote"] == "I’ll supply the labels"
+    assert result["items"][5]["evidence"] == []
+    assert [entry["itemIds"] for entry in result["questions"]] == [["i6"], ["i5"]]
+
+
+@pytest.mark.parametrize(
+    ("body", "finish_reason"),
+    [
+        ("{", "stop"),
+        ({"items": []}, "stop"),
+        ({"items": [], "questions": [], "sourceText": "fabricated"}, "stop"),
+        ({"items": [], "questions": []}, "length"),
+    ],
+)
+def test_invalid_envelope_fails_without_fixture(
+    fake_groq, body, finish_reason: str
+) -> None:
+    requests = fake_groq(lambda _: completion(body, finish_reason))
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "INVALID_STRUCTURED_RESPONSE"
+    assert "Build Home." not in response.text
+    assert len(requests) == 1
+
+
+def test_malformed_provider_http_json_returns_sanitized_error(
+    fake_groq, caplog
+) -> None:
+    requests = fake_groq(
+        lambda _: httpx.Response(
+            200,
+            headers={"Content-Type": "application/json"},
+            content=b'{"private diagnostic":',
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "INVALID_STRUCTURED_RESPONSE"
+    assert len(requests) == 1
+    assert "private diagnostic" not in response.text + caplog.text
+    assert "Build Home." not in response.text + caplog.text
+
+
+@pytest.mark.parametrize(
+    ("provider_status", "status", "code"),
+    [
+        (400, 502, "INVALID_STRUCTURED_RESPONSE"),
+        (401, 503, "PROVIDER_AUTH_FAILED"),
+        (429, 429, "PROVIDER_RATE_LIMITED"),
+        (500, 503, "PROVIDER_UNAVAILABLE"),
+        (504, 504, "PROVIDER_TIMEOUT"),
+    ],
+)
+def test_provider_error_is_sanitized_and_never_retried(
+    fake_groq, caplog, provider_status: int, status: int, code: str
+) -> None:
+    requests = fake_groq(
+        lambda _: httpx.Response(
+            provider_status,
+            json={"error": {"message": SECRET_PROVIDER_DETAIL}},
+            headers={"retry-after": "30"},
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": "Build Home."})
+    assert response.status_code == status
+    assert response.json()["error"]["code"] == code
+    assert len(requests) == 1
+    assert SECRET_PROVIDER_DETAIL not in response.text
+    assert SYNTHETIC_KEY not in response.text
+    assert "Build Home." not in response.text
+    assert f"HTTP status {provider_status}" in caplog.text
+    assert SECRET_PROVIDER_DETAIL not in caplog.text
+    assert SYNTHETIC_KEY not in caplog.text
+    assert "Build Home." not in caplog.text
+    if status == 429:
+        assert response.json()["error"]["retryAfterSeconds"] == 30
+        assert response.headers["Retry-After"] == "30"
+
+
+def test_overlapping_quote_ordinal_out_of_range_and_question_cap(fake_groq) -> None:
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(
+                        1,
+                        "Evidence to verify",
+                        "aba",
+                        evidence=[{"quote": "aba", "occurrence": 2}],
+                    ),
+                    item(2, "One open decision"),
+                ],
+                "questions": [
+                    question(f"Question {number}?", [2]) for number in range(1, 8)
+                ],
+            }
+        )
+    )
+    response = send_request("POST", "/analyze", json={"requestText": "ababa"})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    assert result["items"][0]["reviewState"] == "Evidence error"
+    assert result["items"][0]["evidence"] == []
+    assert [(entry["order"], entry["text"]) for entry in result["questions"]] == [
+        (number, f"Question {number}?") for number in range(1, 6)
+    ]
