@@ -1,0 +1,297 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BriefReady — Round 1: The Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Source+Serif+4:wght@600;700&display=swap" rel="stylesheet">
+<style>
+  :root{--ivory:#F7F6F2;--teal:#086F69;--ink:#183033;--muted:#52686A;--line:#D6E1DE;--pale:#E9F5F2;--white:#FFFFFF;--amber:#FAF0DC}
+  *{box-sizing:border-box} html,body{margin:0;padding:0;background:#e6e8e6;color:var(--ink)}
+  body{font-family:Inter,Arial,sans-serif;font-size:9.1pt;line-height:1.42}
+  @page{size:A4;margin:0} @media print{html,body{background:white}.page{margin:0!important;box-shadow:none!important}}
+  .page{position:relative;width:210mm;height:297mm;padding:14mm 16mm 15mm;margin:8mm auto;background:var(--ivory);overflow:hidden;break-after:page;page-break-after:always;box-shadow:0 8px 28px #0002}
+  .page:last-child{break-after:auto;page-break-after:auto}
+  .top{display:flex;justify-content:space-between;align-items:center;border-bottom:1px solid var(--line);padding-bottom:4mm;margin-bottom:7mm}
+  .brand{font:700 15pt 'Source Serif 4',Georgia,serif;color:var(--teal)}
+  .kicker{font-weight:700;font-size:7.5pt;letter-spacing:.11em;text-transform:uppercase;color:var(--teal)}
+  .eyebrow{font-size:7.6pt;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--teal);margin:0 0 3mm}
+  h1,h2,h3{font-family:'Source Serif 4',Georgia,serif;color:var(--ink);line-height:1.08;margin:0}
+  h1{font-size:31pt;letter-spacing:-.02em}h2{font-size:22pt;letter-spacing:-.02em;margin-bottom:4mm}h3{font-size:12.5pt;margin-bottom:1.4mm}
+  p{margin:0 0 3.2mm}.lead{font-size:11pt;line-height:1.42;color:var(--muted)}.small{font-size:7.8pt;line-height:1.38}.tiny{font-size:7pt;line-height:1.33}
+  strong{color:var(--ink)}a{color:var(--teal);text-decoration:underline;text-underline-offset:1px;overflow-wrap:anywhere}
+  .rule{height:1px;background:var(--line);margin:5mm 0}.grid2{display:grid;grid-template-columns:1fr 1fr;gap:4mm}.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:3.2mm}
+  .card{background:var(--white);border:1px solid var(--line);border-radius:9px;padding:4.2mm}.card.pale{background:var(--pale)}.card.amber{background:var(--amber)}
+  .num{display:inline-grid;place-items:center;width:7mm;height:7mm;border-radius:50%;background:var(--teal);color:white;font-size:7pt;font-weight:800;margin-right:2mm}
+  .chip{display:inline-block;padding:1mm 2.4mm;border-radius:9px;font-size:7pt;font-weight:700;background:var(--pale);color:var(--teal)}
+  .quote{font:600 12pt/1.35 'Source Serif 4',Georgia,serif;padding:4.5mm 5mm;background:var(--white);border-left:3px solid var(--teal);border-radius:0 8px 8px 0;margin:4mm 0}
+  .steps{display:flex;gap:2mm;align-items:stretch;margin:4mm 0}.steps>*{flex:1}.step{background:var(--white);border:1px solid var(--line);border-radius:7px;padding:2.8mm 2mm;min-height:17mm;text-align:center;font-size:7.5pt;font-weight:700;display:flex;align-items:center;justify-content:center}.arrow{flex:0 0 3mm;color:var(--teal);font-weight:800;text-align:center;padding-top:5mm}
+  .mini-title{font-weight:800;font-size:8.2pt;color:var(--teal);text-transform:uppercase;letter-spacing:.05em;margin:0 0 1.5mm}
+  .mock{display:block;width:84%;height:auto;background:white;border:1px solid var(--line);border-radius:7px;margin:2.5mm auto 3.2mm}
+  .mock.on-problem{width:72%;margin-top:4mm}
+  #page2 .mock{width:100%}
+  #page3 .mock{width:77%}
+  .mock-small{width:90%;margin:2mm auto 3mm}
+  table{border-collapse:collapse;width:100%;font-size:7.6pt;line-height:1.32}th,td{padding:2.2mm 2.4mm;border-bottom:1px solid var(--line);vertical-align:top;text-align:left}th{color:var(--teal);font-size:7.2pt;text-transform:uppercase;letter-spacing:.035em}tr:last-child td{border-bottom:0}
+  ul{margin:1.5mm 0 3mm;padding-left:5mm}li{margin-bottom:1.3mm}
+  .footer{position:absolute;bottom:7mm;left:16mm;right:16mm;display:flex;justify-content:space-between;align-items:center;border-top:1px solid var(--line);padding-top:2.5mm;color:var(--muted);font-size:7pt}
+  .footer b{color:var(--teal)}.page-no{font-weight:700}
+  .section-head{margin:3mm 0 2mm;font-size:8pt;text-transform:uppercase;letter-spacing:.08em;color:var(--teal);font-weight:800}
+  .round{display:grid;grid-template-columns:21mm 1fr;gap:3mm;padding:3.2mm 0;border-bottom:1px solid var(--line)}.round:last-child{border-bottom:0}.round-label{font-weight:800;color:var(--teal);font-size:8pt}
+  .refs{columns:2;column-gap:5mm;font-size:7.1pt;line-height:1.35}.refs p{break-inside:avoid;margin:0 0 2.6mm}
+  #page4,#page5,#page6{font-size:10.3pt;line-height:1.49}
+  #page4 .small,#page5 .small,#page6 .small{font-size:9.2pt;line-height:1.48}
+  #page4 .mini-title,#page5 .mini-title,#page6 .mini-title{font-size:9.3pt}
+  #page4 .section-head,#page5 .section-head,#page6 .section-head{font-size:9pt}
+  #page4 table{font-size:8.8pt;line-height:1.42}
+  #page4 th{font-size:8.1pt}
+  #page4 th,#page4 td{padding:2.7mm 2.4mm}
+  #page4 .step{font-size:8.4pt;min-height:19mm}
+  #page5 .round{padding:6mm 0}
+  #page5 .round-label{font-size:9pt}
+  #page5 .card,#page6 .card{padding:6mm}
+  #page6 .refs{font-size:9.2pt;line-height:1.5;column-gap:8mm}
+  #page6 .refs p{margin-bottom:4.3mm}
+
+  #example-page p,#reliability-page p,#feasibility-page p{font-size:9.7pt;line-height:1.54}
+  #example-page table{font-size:9.4pt!important;line-height:1.5} #example-page th,#example-page td{padding:3mm}
+  #example-page .card,#reliability-page .card,#feasibility-page .card{padding:6mm}
+  #reliability-page .grid2,#feasibility-page .grid2{gap:6mm} #reliability-page .card{min-height:38mm}
+  #feasibility-page table{font-size:9.5pt!important;line-height:1.5} #feasibility-page th,#feasibility-page td{padding:3.5mm}
+</style>
+</head>
+<body>
+
+<section class="page" id="page1">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Round 1 · The Plan</div></div>
+ <p class="eyebrow">The_King · TryHackingMe Hackathon</p>
+ <h1>Clarity before<br>commitment.</h1>
+ <p class="lead" style="max-width:160mm;margin-top:5mm">A proposed website that turns an incomplete client request into a reviewable draft brief — without treating missing details as facts.</p>
+ <div class="quote">“Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.”</div>
+ <p class="small" style="color:var(--muted)">Illustrative request used throughout this plan; it is not a real client message.</p>
+ <div class="rule"></div>
+ <h2>1. The problem</h2>
+ <p>Freelancers, developers, designers and small teams often begin with a short message rather than an agreed scope. In the example, <strong>three pages</strong> are requested, but the third page is unnamed; “modern” and “ASAP” have no precise meaning. A builder who guesses a page or date may promise work the client never specified.</p>
+ <div class="grid2" style="margin-top:5mm">
+   <div class="card"><div class="mini-title">Affected users</div><p class="small">A solo builder or small team member who must clarify a request before estimating, designing or delivering it.</p></div>
+   <div class="card"><div class="mini-title">Why a neat brief is not enough</div><p class="small">An AI draft may look professional while hiding invented requirements. The builder needs to see what came from the client and what still needs an answer.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:6mm">Public evidence, used with limits</div>
+ <p class="small">A <a href="https://pure.au.dk/portal/en/publications/gigified-knowledge-work-understanding-knowledge-gaps-when-knowled/">qualitative study of 21 freelancers</a> found knowledge gaps in on-demand work. A <a href="https://pros.squarespace.com/web-design-industry-report">public survey of web designers</a> lists scope creep among respondents' leading challenges. A <a href="https://link.springer.com/article/10.1007/s10664-016-9451-7">requirements study</a> reports incomplete requirements and customer communication problems across companies. These sources support the problem context; none measures BriefReady or the frequency of incomplete first messages.</p>
+ <img class="mock on-problem" src="assets/01-request-input.svg" alt="Proposed BriefReady request input mockup">
+ <div class="footer"><span><b>OPEN FORMAT</b> · Organizer supplied no PDF template or page limit</span><span class="page-no">01 / 11</span></div>
+</section>
+<section class="page" id="evidence-page">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Problem evidence</div></div>
+ <h2>2. What published research tells us</h2>
+ <p class="lead">The proposal is based on published studies and an outside professional survey. These sources explain the intake risk; none measures BriefReady's results.</p>
+ <div class="grid2" style="margin-top:6mm">
+  <div class="card"><div class="mini-title">Freelance work</div><p><a href="https://pure.au.dk/portal/en/publications/gigified-knowledge-work-understanding-knowledge-gaps-when-knowled/">Wilkins and colleagues</a> interviewed 21 freelancers and 17 employees about knowledge gaps in on-demand work. Their qualitative findings led us to keep task boundaries and unresolved deliverables visible. This is not a population-wide rate.</p></div>
+  <div class="card"><div class="mini-title">Public designer survey</div><p><a href="https://pros.squarespace.com/web-design-industry-report">Squarespace Circle's public survey</a> reports that 37% of its 1,034 web-designer respondents selected scope creep as a top challenge. This supports the relevance of scope clarity for that sample; it does not measure incomplete first messages.</p></div>
+ </div>
+ <div class="grid2" style="margin-top:5mm">
+  <div class="card"><div class="mini-title">Broader project requirements</div><p><a href="https://link.springer.com/article/10.1007/s10664-016-9451-7">Méndez Fernández and colleagues</a> surveyed 228 company representatives in ten countries. Incomplete requirements and customer communication were among the problems they reported. We use this as broader project context, not freelancer-specific prevalence.</p></div>
+  <div class="card"><div class="mini-title">Templates can still leave gaps</div><p><a href="https://link.springer.com/article/10.1007/s00766-023-00399-7">Franch and colleagues</a> interviewed 24 practitioners at 12 companies. Some described ambiguous or incomplete requirements despite using templates or guidance; others reported no such challenge. We therefore plan to flag actual open decisions rather than assume a formatted brief is complete.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:8mm">The specific moment BriefReady serves</div>
+ <div class="steps"><div class="step">Client sends a short request</div><div class="arrow">→</div><div class="step">Builder clarifies scope</div><div class="arrow">→</div><div class="step">Builder estimates and commits</div></div>
+ <p>BriefReady is intended for the middle step, before an estimate or promise is sent. <a href="https://support.upwork.com/hc/en-us/articles/360048876254-Tips-for-interviewing-freelancers-and-scoping-your-project">Upwork's scoping guidance</a> recommends discussing deliverables, timing and resources when a job post lacks detail. The client still makes the final decision.</p>
+ <div class="card pale" style="margin-top:8mm"><div class="mini-title">Evidence boundary</div><p style="margin:0">These references support the <strong>problem context</strong>. They do not prove that this website will save time, prevent rework or outperform a manual template. Those outcomes can only be checked after permitted implementation.</p></div>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Published outside research</span><span class="page-no">02 / 11</span></div>
+</section>
+
+
+<section class="page" id="page2">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Solution & workflow</div></div>
+ <h2>3. From request to draft</h2>
+ <p class="lead">The planned site helps a builder understand the request, inspect the original evidence, ask the client the right questions and copy a draft that still shows open decisions.</p>
+ <div class="steps"><div class="step">Paste request</div><div class="arrow">→</div><div class="step">Understand requirements</div><div class="arrow">→</div><div class="step">Identify missing information</div></div>
+ <div class="steps" style="margin-top:-1mm"><div class="step">Review evidence</div><div class="arrow">→</div><div class="step">Ask questions</div><div class="arrow">→</div><div class="step">Edit and copy the brief</div></div>
+ <p class="tiny" style="color:var(--muted)">Planned workflow. Every proposed confirmed requirement needs an individual human review before source-backed copy.</p>
+ <div class="grid2" style="margin-top:4mm">
+   <div class="card"><div class="mini-title">What the client stated</div><p class="small">“three-page website”; “Home and Contact”; “I'll send the copy”.</p></div>
+   <div class="card amber"><div class="mini-title">Still open</div><p class="small">Which third page? What style does “modern” mean? What date does “ASAP” mean?</p></div>
+ </div>
+ <div class="card pale" style="margin-top:3mm"><div class="mini-title">Three questions to ask the client</div><p class="small">1. What is the third page? 2. What design examples explain “modern”? 3. What exact delivery date do you mean by “ASAP”?</p><p class="small" style="margin-bottom:0"><strong>Draft checklist:</strong> Home page; Contact page; third page — to be confirmed; client-provided copy — pending.</p></div>
+ <div class="section-head">Proposed interface — evidence review</div>
+ <img class="mock" src="assets/02-evidence-map.svg" alt="Proposed Evidence Map mockup showing exact quote and per-item acceptance">
+ <div class="footer"><span><b>OPEN FORMAT</b> · Conceptual visuals, not screenshots</span><span class="page-no">03 / 11</span></div>
+</section>
+<section class="page" id="example-page">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Illustrative example</div></div>
+ <h2>4. A brief that keeps answers open</h2>
+ <p class="lead">This is a paper walkthrough of proposed behavior, not a model response or product test.</p>
+ <div class="quote">“Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.”</div>
+ <table style="margin-top:6mm;font-size:8.7pt"><thead><tr><th>Candidate item</th><th>Source or reason</th><th>Draft treatment</th></tr></thead><tbody>
+  <tr><td>Three-page website</td><td>“three-page website”</td><td>Source-backed only after individual review.</td></tr>
+  <tr><td>Home and Contact</td><td>“Home and Contact”</td><td>Two named pages.</td></tr>
+  <tr><td>Client will send copy</td><td>“I'll send the copy”</td><td>Delivery date stays open.</td></tr>
+  <tr><td>Third page</td><td>Not stated</td><td><strong>To be confirmed.</strong></td></tr>
+  <tr><td>Style and deadline</td><td>“modern”; “ASAP”</td><td>Meaning and date need clarification.</td></tr>
+ </tbody></table>
+ <div class="section-head" style="margin-top:8mm">Three questions worth asking</div>
+ <div class="card pale"><p><strong>1.</strong> Which page should be the third? <em>This changes the deliverables list.</em></p><p><strong>2.</strong> What calendar date do you mean by “ASAP”? <em>This changes the schedule.</em></p><p style="margin:0"><strong>3.</strong> Can you share examples of the “modern” style you want? <em>This helps set a design review expectation.</em></p></div>
+ <div class="grid2" style="margin-top:8mm">
+  <div class="card"><div class="mini-title">Editable brief preview</div><p>Three-page website. Home and Contact are named. <strong>Third page: To be confirmed.</strong> Visual direction and launch date: <strong>To be confirmed.</strong> The client says they will send copy; the copy handoff date is open.</p></div>
+  <div class="card"><div class="mini-title">Deliverables checklist</div><p>□ Home page — reviewed source.<br>□ Contact page — reviewed source.<br>□ Third page — <strong>To be confirmed.</strong><br>□ Style and delivery date — clarify before commitment.</p></div>
+ </div>
+ <p style="margin-top:8mm">If the builder suggests an <strong>About</strong> page, it appears as <strong>User added — client confirmation needed</strong>. The third page remains unresolved until the client answers. The exact copy preview must retain both labels.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Synthetic request and proposed output</span><span class="page-no">04 / 11</span></div>
+</section>
+
+
+<section class="page" id="page3">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Features & innovation</div></div>
+ <h2>5. Three linked improvements</h2>
+ <div class="grid3">
+   <div class="card"><div class="mini-title">Evidence Map</div><p class="small">Highlights the exact client words behind each proposed claim. The user accepts or demotes it <strong>one item at a time</strong>.</p></div>
+   <div class="card"><div class="mini-title">Scope X-ray</div><p class="small">Shows which deliverable, owner or date an open decision could change, then suggests up to five useful questions.</p></div>
+   <div class="card"><div class="mini-title">Safe Handoff</div><p class="small">Keeps source facts, unanswered fields and builder edits separate in the preview and copied brief.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:4mm">Illustrative handoff</div>
+ <p class="small"><strong>Third page: To be confirmed.</strong> If the builder suggests About, it remains <strong>User added — client confirmation needed</strong>. It is not presented as a client request.</p>
+ <div class="section-head">Proposed interface — scope X-ray</div>
+ <img class="mock" src="assets/03-scope-xray.svg" alt="Proposed Scope X-ray mockup showing gap, impact and question">
+ <div class="section-head">Proposed interface — safe handoff</div>
+ <img class="mock" src="assets/04-safe-handoff.svg" alt="Proposed Safe Handoff mockup showing client wording and user-added About page">
+ <p class="tiny"><strong>Main feature boundary (F1–F8):</strong> one pasted source; small extracted items; Confirmed/Unclear/Missing labels; exact evidence; up to five linked questions; editable brief and checklist; origin-aware edits; exact preview and two separate copies. No account, database or client portal.</p>
+ <p class="tiny"><strong>Originality hypothesis:</strong> A manual template or a strong ChatGPT prompt can list missing details and request quotes. BriefReady proposes a linked review where each quote is accepted separately, each question connects to a project commitment, and edited copy retains its origin. This has not yet been measured against those alternatives.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Conceptual visuals, not screenshots</span><span class="page-no">05 / 11</span></div>
+</section>
+<section class="page" id="comparison-page">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Originality</div></div>
+ <h2>6. Why this workflow is different</h2>
+ <p class="lead">The idea overlaps with existing tools. The proposed distinction is a repeatable path from a client quote through human acceptance to origin-preserving copied text.</p>
+ <table style="margin-top:8mm;font-size:8.9pt"><thead><tr><th style="width:26%">Approach</th><th>What it can do</th><th>What the builder must still manage</th></tr></thead><tbody>
+  <tr><td><strong>Manual brief template</strong></td><td>Records requirements and unanswered questions without sending text to AI.</td><td>Find the source wording, judge which gaps matter and preserve who added each statement.</td></tr>
+  <tr><td><strong>Strong ChatGPT prompt</strong></td><td>Can request quotations, uncertainty labels, missing decisions, questions and a draft.</td><td>Check whether each quotation truly supports its claim and keep provenance after edits and copying.</td></tr>
+  <tr><td><strong>BriefReady plan</strong></td><td>Places source text beside each pending claim, links questions to changed commitments and labels edited origins in exact copy preview.</td><td>The human still checks meaning, and the client still confirms open decisions.</td></tr>
+ </tbody></table>
+ <div class="section-head" style="margin-top:9mm">The three linked interactions</div>
+ <div class="grid3">
+  <div class="card"><div class="mini-title">Evidence Map</div><p>Inspect the exact phrase. Accept or demote one claim at a time.</p></div>
+  <div class="card"><div class="mini-title">Scope X-ray</div><p>See which deliverable, owner or date a gap could change.</p></div>
+  <div class="card"><div class="mini-title">Safe Handoff</div><p>Preview and copy client facts, open fields and builder additions with their origins intact.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:9mm">Honest overlap with public products</div>
+ <p><a href="https://www.aha.io/ai-library/skill-product-requirements-document">Aha!</a> documents requirement drafting with assumptions and questions. <a href="https://support.productboard.com/hc/en-us/articles/55749388975635-Link-feedback-to-your-product-hierarchy-with-Spark">Productboard Spark</a> links customer evidence to product work. <a href="https://github.com/github/spec-kit/blob/main/templates/commands/clarify.md">GitHub Spec Kit</a> includes clarification questions. A public <a href="https://github.com/Subbu-325/BriefCraft-AI/commit/603f5f33159b95bb8b12fef50da9717cba4f2329">BriefCraft AI source snapshot</a> overlaps with paste, status, quote, edit, checklist and copy steps.</p>
+ <div class="card pale" style="margin-top:8mm"><p style="margin:0"><strong>Originality hypothesis:</strong> the accepted-claim-to-copy chain may make review and handoff safer and easier. It has not been measured against those alternatives, and undocumented competitor capabilities are not assumed absent.</p></div>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Overlap acknowledged; advantage unmeasured</span><span class="page-no">06 / 11</span></div>
+</section>
+
+
+<section class="page" id="page4">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Technical plan</div></div>
+ <h2>7. Simple, guarded architecture</h2>
+ <p>One request travels through the website to a small server and a free AI model. The model <strong>proposes</strong> interpretations; code checks format and exact quotations; the builder checks meaning. Only then is source-backed wording eligible for the draft.</p>
+ <div class="steps" style="margin:4mm 0 5mm"><div class="step">User request</div><div class="arrow">→</div><div class="step">Website</div><div class="arrow">→</div><div class="step">FastAPI</div><div class="arrow">→</div><div class="step">AI proposal</div></div>
+ <div class="steps" style="margin-top:-1mm"><div class="step">Automatic evidence checks</div><div class="arrow">→</div><div class="step">Human review</div><div class="arrow">→</div><div class="step">Editable brief</div></div>
+ <table style="margin-top:5mm">
+  <thead><tr><th style="width:31%">Technology</th><th style="width:31%">Purpose</th><th>Reason</th></tr></thead>
+  <tbody>
+   <tr><td>React, Vite, TypeScript</td><td>One-page website</td><td>Interactive review with a small, consistent interface.</td></tr>
+   <tr><td>CSS</td><td>Responsive layout</td><td>Readable source and draft on desktop and mobile.</td></tr>
+   <tr><td>Python, FastAPI</td><td>Small server</td><td>Connects the website to AI while keeping the key off the browser.</td></tr>
+   <tr><td>Pydantic</td><td>Response format check</td><td>Rejects missing or malformed fields; it does not judge truth.</td></tr>
+   <tr><td>Groq Free GPT-OSS 120B</td><td>Primary AI analysis</td><td>Proposes short requirements, gaps and questions in a structured format.</td></tr>
+   <tr><td>Gemini Free (optional)<br>Render Free (proposed)</td><td>Alternative AI<br>Website hosting</td><td>Use only if eligible.<br>Free hosting limits need live checks.</td></tr>
+  </tbody>
+ </table>
+ <div class="grid2" style="margin-top:6mm">
+   <div class="card pale"><div class="mini-title">AI, code, human</div><p class="small"><strong>NLP</strong> reads the message. <strong>Structured Output</strong> gives predictable fields. <strong>Evidence Grounding</strong> checks literal quotes. <strong>Human-in-the-loop</strong> checks whether those words actually support the claim.</p></div>
+   <div class="card"><div class="mini-title">Responsible use</div><p class="small">Text reaches an external AI provider. The site will recommend redaction, keep keys on the server and avoid raw-request app logs. On failure it keeps the request and offers a labeled manual draft; no invented result.</p></div>
+ </div>
+ <p class="small" style="margin-top:5mm">Groq is the only required provider. Published <a href="https://console.groq.com/docs/rate-limits">free limits</a> may differ from this account's limits; its <a href="https://console.groq.com/docs/your-data">data guide</a> does not justify a zero-retention promise. The <a href="https://ai.google.dev/gemini-api/terms">Gemini unpaid terms</a> make it unsuitable as an unrestricted public fallback in this plan. <a href="https://render.com/docs/free">Render Free</a> may sleep when idle. All access and runtime behavior remain untested.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Architecture is planned</span><span class="page-no">07 / 11</span></div>
+</section>
+<section class="page" id="reliability-page">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Reliability plan</div></div>
+ <h2>8. What happens when AI is wrong?</h2>
+ <p class="lead">The hardest part is not producing tidy text. It is preventing a tidy but unsupported sentence from becoming a client commitment.</p>
+ <div class="grid2" style="margin-top:8mm">
+  <div class="card"><div class="mini-title">Exact quote, wrong meaning</div><p>Request: “Do <strong>not</strong> include payments.” An AI item saying “payments included” has a matching topic but reverses the meaning. Code can verify the quote exists; the user must reject the interpretation.</p></div>
+  <div class="card"><div class="mini-title">Missing answer</div><p>Request: “ASAP.” No calendar date exists. The draft must show <strong>date to be confirmed</strong>; removing a suggested question must not make the date look decided.</p></div>
+ </div>
+ <div class="grid2" style="margin-top:5mm">
+  <div class="card"><div class="mini-title">Conflicting statements</div><p>“Two pages” and later “make it three pages” may be a correction or a conflict. The analysis should surface both, and the builder decides whether the later wording clearly supersedes the first.</p></div>
+  <div class="card"><div class="mini-title">User-originated edit</div><p>If the builder changes “Home and Contact” to “Home, Contact and About,” the changed text is no longer a client-stated fact. It stays <strong>User added — client confirmation needed</strong>.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:9mm">Three layers of control</div>
+ <div class="steps"><div class="step">AI proposes short items</div><div class="arrow">→</div><div class="step">Code checks format and quotation location</div><div class="arrow">→</div><div class="step">Person checks meaning</div></div>
+ <p style="margin-top:8mm"><strong>Copy rule:</strong> only a valid, unchanged, individually human-accepted <strong>Source Confirmed</strong> record may enter the source-backed part of the copied brief. Open decisions stay visible even if their question is removed. Dismissing a gap never means the client answered it.</p>
+ <p>Malformed output, invalid evidence, timeouts or free-tier limits should leave the pasted request intact and offer a clearly labeled manual draft path. No automatically generated item is silently promoted to confirmed. These are design-level safety rules, <strong>not results of executed application tests</strong>.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Planned safeguards, not tested behavior</span><span class="page-no">08 / 11</span></div>
+</section>
+
+
+<section class="page" id="page5">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Development & team</div></div>
+ <h2>9. Focused three-round roadmap</h2>
+ <div class="round"><div class="round-label">ROUND 1<br>THE PLAN</div><div><strong>Research, design and submission.</strong> Define the problem, source-aware workflow, technical approach and the three improvements; submit an accessible PDF. No product is claimed as built.</div></div>
+ <div class="round"><div class="round-label">ROUND 2<br>THE BUILD</div><div><strong>Working one-request MVP.</strong> Build the website and Groq path; deliver Evidence Map, Scope X-ray and Safe Handoff; test the complete flow and prepare a functional demonstration during the official build window.</div></div>
+ <div class="round"><div class="round-label">ROUND 3<br>THE FINISH</div><div><strong>Reliability and presentation.</strong> Fix observed bugs, refine the same three improvements, improve keyboard/mobile use, complete tests and document actual results and limitations.</div></div>
+ <div class="section-head" style="margin-top:7mm">Team and individual contribution</div>
+ <div class="card pale"><p style="margin:0"><strong>Team:</strong> The_King · <strong>Hackathon:</strong> TryHackingMe<br><strong>Sole participant / Team Leader:</strong> Thunuguntla Venkata Pavan Kumar<br><strong>Planned personal work:</strong> product planning, frontend, backend and AI integration, testing, documentation and submission. This is a solo entry; no other participant contribution is implied.</p></div>
+ <div class="section-head" style="margin-top:7mm">Effort and feasibility</div>
+ <div class="grid2">
+  <div class="card"><div class="mini-title">Workload</div><p class="small"><strong>32–50 developer-hours</strong> for mandatory work; about <strong>39–60 productive hours</strong> with a 20% planning reserve.</p></div>
+  <div class="card"><div class="mini-title">Solo availability</div><p class="small"><strong>4–6 productive hours/day</strong> gives roughly <strong>7–15 productive days</strong> across that range. The official build-window length is unknown, so calendar feasibility is not yet established.</p></div>
+ </div>
+ <p class="small" style="margin-top:5mm"><strong>Critical path:</strong> confirm build permission and Groq access → agree one response format → implement analysis and evidence checks → add review and safe copy → test and rehearse the demo. One person must do these tasks sequentially. Gemini and decorative polish are optional; a required hosted demo would need additional time.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Later-round dates not supplied</span><span class="page-no">09 / 11</span></div>
+</section>
+<section class="page" id="feasibility-page">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Build feasibility</div></div>
+ <h2>10. A solo build with a clear path</h2>
+ <p class="lead">One person will do the work in sequence. The plan keeps the product to one pasted request, one AI call, review in browser memory and two copy actions.</p>
+ <table style="margin-top:9mm;font-size:8.9pt"><thead><tr><th>Order</th><th>Required work</th><th>Why it comes here</th></tr></thead><tbody>
+  <tr><td>1</td><td>Agree one response format and synthetic examples</td><td>The interface and server need the same fields.</td></tr>
+  <tr><td>2</td><td>Build one FastAPI analysis route and Groq call</td><td>Provides a structured proposal from one request.</td></tr>
+  <tr><td>3</td><td>Check quotations and show per-item review</td><td>Prevents unsupported AI items from being accepted silently.</td></tr>
+  <tr><td>4</td><td>Add gaps, questions, editable brief and checklist</td><td>Completes the focused F1–F8 workflow.</td></tr>
+  <tr><td>5</td><td>Build exact copy preview and test end to end</td><td>Ensures edits and open decisions survive handoff.</td></tr>
+ </tbody></table>
+ <div class="grid2" style="margin-top:10mm">
+  <div class="card pale"><div class="mini-title">Known effort</div><p><strong>32–50 developer-hours</strong> is the mandatory estimate. A 20% reserve gives about <strong>39–60 productive hours</strong>. At the participant's reported <strong>4–6 hours per day</strong>, that is roughly <strong>7–15 productive days</strong> before possible solo task-switching delays.</p></div>
+  <div class="card"><div class="mini-title">Unknown event capacity</div><p>The official Round 2 window and accepted demo method have not been supplied. This plan therefore cannot claim calendar feasibility yet. If the permitted window is shorter than the required productive hours, the full planned MVP will not fit at the stated pace.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:10mm">Scope guardrails</div>
+ <p>Groq is the only required provider. Gemini integration, animation and decorative polish are optional. There is no database, account system, client portal or multi-agent runtime. If a hosted demo is required, deployment time must be added; a local demo is acceptable only if the organizers permit it.</p>
+ <p>During the build round, synthetic complete, incomplete and conflicting requests can test whether claims retain evidence, gaps remain visible and copied text preserves origin. The actual test results and any failures will be reported then.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Build window and demo rules pending</span><span class="page-no">10 / 11</span></div>
+</section>
+
+
+<section class="page" id="page6">
+ <div class="top"><div class="brand">BriefReady</div><div class="kicker">Impact & references</div></div>
+ <h2>11. What success would mean</h2>
+ <p>BriefReady is intended to make requirements <strong>clearer</strong>, reduce unsupported assumptions, produce more useful clarification questions and make project commitments safer. These are expected benefits, <strong>not measured outcomes</strong>. The tool cannot replace the client's answer or prevent every scope change.</p>
+ <div class="grid2" style="margin-top:4mm">
+  <div class="card"><div class="mini-title">Lightweight later-round checks</div><p class="small">Use fixed synthetic requests: complete, incomplete and conflicting. Check source quote accuracy, unresolved fields, question relevance, edited-origin labels and exact copied text. Rehearse API failure, keyboard/mobile use and a live demo if free quota permits.</p></div>
+  <div class="card"><div class="mini-title">After-event possibilities</div><p class="small">Client-reply analysis, multilingual support, document export and requirement revisions could be explored later. None is part of the hackathon MVP or promised for the next two rounds.</p></div>
+ </div>
+ <div class="section-head" style="margin-top:7mm">Public research and technical references</div>
+ <div class="refs">
+  <p><a href="https://pure.au.dk/portal/en/publications/gigified-knowledge-work-understanding-knowledge-gaps-when-knowled/">Wilkins et al., freelancer knowledge gaps (2022)</a> — qualitative target-user context.</p>
+  <p><a href="https://pros.squarespace.com/web-design-industry-report">Squarespace Circle, web-design survey (2026)</a> — scope challenge among surveyed designers.</p>
+  <p><a href="https://link.springer.com/article/10.1007/s10664-016-9451-7">Méndez Fernández et al., NaPiRE (2017)</a> — broader requirements problems.</p>
+  <p><a href="https://link.springer.com/article/10.1007/s00766-023-00399-7">Franch et al., specification practice (2023)</a> — ambiguity and missing details in company interviews.</p>
+  <p><a href="https://arxiv.org/abs/2307.07381">Ronanki et al., ChatGPT and requirements (2023)</a> — AI-assisted elicitation context.</p>
+  <p><a href="https://aclanthology.org/2023.emnlp-main.741/">Min et al., FActScore (2023)</a> — checking individual generated claims.</p>
+  <p><a href="https://aclanthology.org/2023.emnlp-main.398/">Gao et al., ALCE (2023)</a> — assessing whether citations support claims.</p>
+  <p><a href="https://react.dev/">React</a> · <a href="https://vite.dev/">Vite</a> · <a href="https://fastapi.tiangolo.com/">FastAPI</a> · <a href="https://docs.pydantic.dev/">Pydantic</a> — planned framework documentation.</p>
+  <p><a href="https://console.groq.com/docs/structured-outputs">Groq structured output</a> · <a href="https://console.groq.com/docs/rate-limits">limits</a> · <a href="https://console.groq.com/docs/your-data">data handling</a> — primary provider documentation.</p>
+  <p><a href="https://ai.google.dev/gemini-api/docs/structured-output">Gemini structured output</a> · <a href="https://render.com/docs/free">Render Free</a> — optional provider and proposed hosting.</p>
+ </div>
+ <div class="rule" style="margin-top:4mm"></div>
+ <p class="small"><strong>Disclosure:</strong> This Round 1 plan and its conceptual visuals were prepared with significant AI assistance. Any reused libraries, templates, assets and generated components used during later implementation will be disclosed then. The website, provider access and claimed impact have not yet been tested.</p>
+ <div class="footer"><span><b>OPEN FORMAT</b> · Organizer supplied no PDF template or page limit</span><span class="page-no">11 / 11</span></div>
+</section>
+
+</body>
+</html>
+
+
+
