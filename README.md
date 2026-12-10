@@ -4,6 +4,8 @@
 
 This repository contains the Round 1 planning record and the Round 2 implementation. The current registered team is **Team_Sharignan**; the submitted Round 1 PDF used the earlier team name **The_King**. The solo participant is Thunuguntla Venkata Pavan Kumar.
 
+**Public demo:** [briefready-39ui.onrender.com](https://briefready-39ui.onrender.com/) · [Public source](https://github.com/9553943884pavan-alt/briefready). The demo runs on one Render Free Docker web service; its first visit after idle may take longer. Try only synthetic or redacted requests.
+
 ## What the website does
 
 1. Paste one project request or try the clearly labeled synthetic example. The example uses the same live Groq analysis as a new request.
@@ -58,7 +60,7 @@ npm test
 npm run build
 ```
 
-Stage 3 local checks passed **72 backend tests**, **15 frontend tests**, Ruff lint/format, Python dependency checks, and the TypeScript/Vite build. A live synthetic browser request returned a sanitized HTTP 502 on the first attempt and succeeded on the user-triggered retry. The original request stayed intact. Browser checks covered individual evidence acceptance, an edited page total, a user-added page, source comparison, exact copy invocation for both previews, and desktop/tablet/mobile layouts. These are bounded observations, not an accuracy claim.
+Stage 3 local checks passed **72 backend tests**, **15 frontend tests**, Ruff lint/format, Python dependency checks, and the TypeScript/Vite build. A local live synthetic browser request returned a sanitized HTTP 502 on the first attempt and succeeded on the user-triggered retry. The original request stayed intact. The public site then returned HTTP 200 from real Groq analysis; a fresh signed-out browser session completed source inspection, individual acceptance, question and brief editing, original comparison, and both copy actions. Each clipboard-write invocation equaled its visible preview. Desktop/tablet/mobile layouts were checked locally. These are bounded observations, not an accuracy claim.
 
 See the [Stage 2 handoff](round-2/02-stage-2-handoff.md) for the earlier core acceptance record. Stage 1 remains in its [earlier handoff](round-2/01-stage-1-handoff.md).
 

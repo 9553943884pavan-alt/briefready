@@ -43,6 +43,7 @@ figcaption{font-size:8.9pt;line-height:1.35;color:var(--muted);margin-top:1.8mm}
 .image-frame img{display:block;width:100%;height:auto}
 .crop{position:relative}
 .crop img{position:absolute}
+.entry{height:115mm}
 .entry img{position:static}
 .desktop{height:101mm}
 .desktop img{width:100%;top:0}
@@ -70,6 +71,9 @@ a{color:#075d4c;text-underline-offset:.15em}
 .plan{display:grid;grid-template-columns:38mm 1fr;gap:3.5mm;padding:3.5mm 0;border-bottom:1px solid var(--rule)}
 .plan p{font-size:10.2pt;margin-bottom:1mm}
 .plan h3{margin:0}
+.sheet:nth-of-type(5) .heading{margin:6mm 0 3.5mm}
+.sheet:nth-of-type(5) .block{margin-top:2.7mm}
+.sheet:nth-of-type(5) .card{padding:3mm 3.5mm}
 @media print{body{background:var(--paper)}.sheet{margin:0}}
 @media screen and (max-width:800px){.sheet{margin:0}}
 </style>
@@ -88,11 +92,11 @@ a{color:#075d4c;text-underline-offset:.15em}
   </div>
   <figure>
     <div class="image-frame crop entry"><img src="../round-2/stage3-entry-desktop-final.png" alt="BriefReady desktop entry with a request text box and Analyze request and Try a synthetic example actions."></div>
-    <figcaption>Actual Round 2 app running locally. The synthetic example follows the same live Groq analysis path as a newly pasted request.</figcaption>
+    <figcaption>Actual Round 2 app, captured locally. The same interface is now public; the synthetic example follows the live Groq analysis path.</figcaption>
   </figure>
   <aside class="callout warning block">
-    <h3>Draft · Local verification</h3>
-    <p>The end-to-end workflow has been verified locally with live AI. Public website deployment and signed-out source repository access are pending verification.</p>
+    <h3>Stage 3 draft · Public build verified</h3>
+    <p>Open the <a href="https://briefready-39ui.onrender.com/">working website</a> or <a href="https://github.com/9553943884pavan-alt/briefready">public source</a>. A signed-out browser completed live analysis, individual review, editing and both copy actions. This document remains a draft for the later submission round.</p>
   </aside>
   <footer><span>Build report · 10 December 2026</span><span>1 / 6</span></footer>
 </section>
@@ -181,7 +185,7 @@ a{color:#075d4c;text-underline-offset:.15em}
       <tr><th scope="row">Backend</th><td>Python, FastAPI, Pydantic, Uvicorn and python-dotenv. The API provides <code>POST /analyze</code> and <code>GET /health</code> for process liveness.</td></tr>
       <tr><th scope="row">Model and service</th><td>Groq SDK and hosted GPT-OSS 120B (<code>openai/gpt-oss-120b</code>) using strict structured output. Groq is the active provider. Gemini remains disabled.</td></tr>
       <tr><th scope="row">Data and reuse</th><td>Project-authored synthetic examples and fixtures for testing. Open-source libraries, an original CSS interface and a project favicon. No external dataset, model training, copied runtime template or database.</td></tr>
-      <tr><th scope="row">Hosting status</th><td>Railway Free is the selected deployment target. Public HTTPS, cold-start performance and live analysis from the hosted frontend still require verification.</td></tr>
+      <tr><th scope="row">Hosting</th><td>One Render Free Docker web service serves the website and API from the same HTTPS origin. Its server-only Groq key was set in Render. The public health endpoint and a real synthetic analysis succeeded.</td></tr>
     </tbody>
   </table>
   <div class="grid two block">
@@ -194,7 +198,7 @@ a{color:#075d4c;text-underline-offset:.15em}
       <p>The provider key stays on the server. Analysis sends the pasted text to Groq, so the app asks users to remove sensitive details. The app stores no project history. Provider retention follows Groq's published terms. Reviewers control which eligible claims enter source-backed copy.</p>
     </article>
   </div>
-  <footer><span>Implementation verified locally · Public deployment pending</span><span>4 / 6</span></footer>
+  <footer><span>Local checks and public deployment verified</span><span>4 / 6</span></footer>
 </section>
 
 <section class="sheet">
@@ -221,30 +225,31 @@ a{color:#075d4c;text-underline-offset:.15em}
   <div class="grid two block">
     <article class="card">
       <h3>Browser checks</h3>
-      <p>Local browser automation exercised analysis, exact highlighting, individual accept/demote, question edits, draft edits, comparison, and both copy actions. Desktop, tablet and mobile widths of 1440, 820 and 390 pixels were checked in the core acceptance run.</p>
+      <p>Local browser automation exercised analysis, exact highlighting, individual accept/demote, question edits, draft edits, comparison, and both copy actions. Desktop, tablet and mobile widths of 1440, 820 and 390 pixels were checked. A fresh signed-out public session repeated the main review and copy path.</p>
     </article>
     <article class="card">
       <h3>Recovery checks</h3>
-      <p>A Stage 3 live request succeeded on a user-initiated retry after a first-attempt HTTP 502. A simulated network failure kept the original and showed labeled manual drafting. In core acceptance, both clipboard calls received the exact preview. Operating-system clipboard readback was unavailable in that run.</p>
+      <p>A Stage 3 local request succeeded on a user-initiated retry after a first-attempt HTTP 502. A simulated network failure kept the original and offered manual drafting. In the public browser, both copy calls received the exact preview; direct clipboard readback was inconclusive.</p>
     </article>
   </div>
+  <p class="plain-note block"><strong>Public synthetic result:</strong> HTTPS analysis returned 200 with Groq GPT-OSS 120B, four Confirmed candidates, two Unclear items, one Missing decision and three questions. The browser showed a partial result on a separate attempt because two model records failed validation; invalid proposals stayed outside the copied brief.</p>
   <aside class="callout warning block">
     <h3>Known limitations</h3>
     <p>One live ambiguous response treated “modern” as Confirmed. A regression guard now sends that kind of mixed wording for review, and unfamiliar ambiguities can still slip through. Conflict detection is strongest for tested English page-count cases. The examples are individual observations. No user study, accuracy estimate or latency benchmark is reported here.</p>
   </aside>
-  <footer><span>Deterministic checks and local synthetic observations</span><span>5 / 6</span></footer>
+  <footer><span>Deterministic checks and bounded synthetic observations</span><span>5 / 6</span></footer>
 </section>
 
 <section class="sheet">
   <header><span class="wordmark">BriefReady</span><span class="eyebrow">Progress and next round</span></header>
   <div class="heading">
     <p class="kicker">Round 1 to Round 2</p>
-    <h2>From proposal to<br>working local build.</h2>
+    <h2>From proposal to<br>working public build.</h2>
   </div>
   <div class="grid two">
     <article class="card">
       <h3>Changes from the submitted plan</h3>
-      <p>The Round 1 PDF used the earlier team name <strong>The_King</strong>. The current registration is <strong>Team_Sharignan</strong>. Round 2 replaces the mockups with the working F1–F8 workflow and the three promised innovations. The provider option was simplified to Groq alone. The hosting target changed from proposed Render to Railway.</p>
+      <p>The Round 1 PDF used the earlier team name <strong>The_King</strong>. The current registration is <strong>Team_Sharignan</strong>. Round 2 replaces mockups with working F1–F8 and the three promised innovations. Groq remains the only active provider. A single Render Free service hosts the website and API together.</p>
     </article>
     <article class="card">
       <h3>Solo contribution and AI assistance</h3>
@@ -258,7 +263,7 @@ a{color:#075d4c;text-underline-offset:.15em}
   <div class="plan"><h3>Provenance-preserving PDF export</h3><div><p>Share a readable brief, checklist and questions while preserving source, open-decision and reviewer wording labels.</p><p><strong>Acceptance.</strong> The example export matches the preview wording and includes only accepted claims in the source-backed section.</p></div></div>
   <h3 class="block">Public references</h3>
   <p class="refs">The project’s claim-by-claim review draws on the idea of checking individual factual statements. NIST provides background for risk management and human oversight. <a href="https://aclanthology.org/2023.emnlp-main.741/">Min et al., FActScore (EMNLP 2023)</a> · <a href="https://www.nist.gov/itl/ai-risk-management-framework">NIST AI Risk Management Framework</a></p>
-  <p class="refs">Implementation references. <a href="https://fastapi.tiangolo.com/tutorial/body/">FastAPI validation</a> · <a href="https://console.groq.com/docs/structured-outputs">Groq structured outputs</a> · <a href="https://console.groq.com/docs/your-data">Groq data handling</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText">MDN Clipboard API</a> · <a href="https://railway.com/guides/fastapi">Railway FastAPI guide</a></p>
+  <p class="refs">Implementation references. <a href="https://fastapi.tiangolo.com/tutorial/body/">FastAPI validation</a> · <a href="https://console.groq.com/docs/structured-outputs">Groq structured outputs</a> · <a href="https://console.groq.com/docs/your-data">Groq data handling</a> · <a href="https://developer.mozilla.org/en-US/docs/Web/API/Clipboard/writeText">MDN Clipboard API</a> · <a href="https://render.com/docs/free">Render Free services</a></p>
   <footer><span>Team_Sharignan · Round 2 draft</span><span>6 / 6</span></footer>
 </section>
 </body>
