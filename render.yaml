@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: briefready
+    runtime: docker
+    plan: free
+    region: singapore
+    healthCheckPath: /health
+    envVars:
+      - key: GROQ_API_KEY
+        sync: false
