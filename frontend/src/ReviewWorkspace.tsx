@@ -36,6 +36,7 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   const selectedEvidence = selection && selectedItem?.evidence[selection.index];
   const selectedConfirmed = selectedItem && isConfirmed(session, selectedItem);
   const accepted = selectedItem && session.accepted.has(selectedItem.itemId);
+  const edited = selectedItem && session.editedBySourceId.has(selectedItem.itemId);
   const related = new Map(segments.flatMap(({ start, ranges }) => selectedEvidence && start >= selectedEvidence.span.start
     && start < selectedEvidence.span.end ? ranges.map(({ item }) => [item.itemId, item] as const) : []));
   if (selectedItem) related.delete(selectedItem.itemId);
@@ -43,7 +44,8 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   useEffect(() => {
     if (!selection) return;
     markRef.current?.focus({ preventScroll: true });
-    markRef.current?.scrollIntoView({ block: 'nearest' });
+    // A narrow screen needs the selected phrase and review actions in view together.
+    markRef.current?.scrollIntoView({ block: window.innerWidth <= 899 ? 'center' : 'nearest' });
   }, [selection]);
 
   return (
@@ -52,6 +54,7 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
         <h2 id="original-request" tabIndex={-1}>Original request</h2>
         <span className="tag neutral">Read only</span>
       </div>
+      {!selection && <p className="source-hint">Choose <strong>Inspect source</strong> on a requirement to see its wording here.</p>}
       <div className="source-scroll">
         <div className="source-text">{segments.map(({ start, text, ranges }) => {
           const active = Boolean(selectedEvidence && start >= selectedEvidence.span.start && start < selectedEvidence.span.end);
@@ -64,9 +67,9 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
       </div>
       {selectedItem && selectedEvidence && <div className="source-context">
         <div className="eyebrow" id="selected-source-label">Selected wording for {selectedItem.description}</div>
-        {selectedConfirmed && <p>{accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim?'}</p>}
+        {selectedConfirmed && <p>{edited ? 'This statement has edited draft wording. Revert that edit before accepting the original source claim.' : accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim? A matching quote alone does not establish its meaning.'}</p>}
         <div className="button-row">
-          {selectedConfirmed && !accepted && <button className="button primary small" onClick={() => {
+          {selectedConfirmed && !accepted && !edited && <button className="button primary small" onClick={() => {
             dispatch({ type: 'accept', itemId: selectedItem.itemId });
             requestAnimationFrame(() => jumpTo(rowId(selectedItem.itemId)));
           }}>Accept source claim</button>}
@@ -102,19 +105,21 @@ function EvidenceLinks({ item, dispatch }: { item: Item; dispatch: Dispatch<Acti
 
 function Requirement({ item, session, dispatch, questions }: { item: Item; session: Session; dispatch: Dispatch<Action>; questions: Question[] }) {
   const confirmed = isConfirmed(session, item);
-  const status = confirmed ? 'Confirmed' : item.status === 'Missing' ? 'Missing' : 'Unclear';
+  const status = item.reviewState === 'Evidence error' ? 'Unverified' : confirmed ? 'Confirmed' : item.status === 'Missing' ? 'Missing' : 'Unclear';
   const accepted = confirmed && session.accepted.has(item.itemId);
+  const edited = session.editedBySourceId.has(item.itemId);
   const questionsForItem = questions.filter((q) => q.itemIds.includes(item.itemId));
   const relatedItems = session.analysis?.items.filter((other) => item.conflictsWith.includes(other.itemId)) ?? [];
   const selected = session.selection?.itemId === item.itemId;
   const dismissed = session.dismissed.has(item.itemId);
   return <article className={`record${selected ? ' selected' : ''}`} id={rowId(item.itemId)} tabIndex={-1}>
     <div className="record-meta">
-      <span className={`tag ${status.toLowerCase()}`}>{confirmed ? (accepted ? 'Accepted source requirement' : 'Pending source review') : status}</span>
+      <span className={`tag ${status.toLowerCase()}`}>{confirmed ? (edited ? 'User edited' : accepted ? 'Accepted source requirement' : 'Pending source review') : status}</span>
       <span className="subtle">{CATEGORIES[item.category]}</span>
     </div>
-    {!confirmed && <p className="impact"><strong>This could change</strong> · {impactLabel(item, questionsForItem)}</p>}
+    {!confirmed && item.reviewState !== 'Evidence error' && <p className="impact"><strong>This could change</strong> · {impactLabel(item, questionsForItem)}</p>}
     <h3>{item.description}</h3>
+    {edited && !confirmed && <p className="subtle">Your replacement is in User wording and still needs client confirmation.</p>}
     <EvidenceLinks item={item} dispatch={dispatch} />
     {relatedItems.map((relatedItem) => <div className="conflict" key={relatedItem.itemId}>
       <strong>Conflicting wording for <JumpLink id={rowId(relatedItem.itemId)}>{relatedItem.description}</JumpLink></strong>
@@ -124,7 +129,11 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
     {questionsForItem.length > 0 && <ul className="related-questions">{questionsForItem.map((q) => (
       <li key={q.questionId}><JumpLink id={questionId(q.questionId)}>{q.text.trim() || 'Untitled question'}</JumpLink></li>
     ))}</ul>}
-    {!confirmed && <button className="text-button quiet" onClick={() => {
+    {session.demoted.has(item.itemId) && <button className="text-button" onClick={() => {
+      dispatch({ type: 'restoreDemotion', itemId: item.itemId });
+      requestAnimationFrame(() => jumpTo(rowId(item.itemId)));
+    }}>Restore as pending source review</button>}
+    {!confirmed && item.reviewState !== 'Evidence error' && <button className="text-button quiet" onClick={() => {
       dispatch({ type: dismissed ? 'restore' : 'dismiss', itemId: item.itemId });
       requestAnimationFrame(() => jumpTo(dismissed ? rowId(item.itemId) : 'excluded-gaps'));
     }}>{dismissed ? 'Restore decision' : 'Exclude as immaterial or duplicate'}</button>}
@@ -135,6 +144,7 @@ function QuestionQueue({ session, dispatch }: { session: Session; dispatch: Disp
   const questions = activeQuestions(session);
   return <section className="panel review-section" aria-labelledby="questions">
     <div className="panel-heading"><h2 id="questions" tabIndex={-1}>Client questions</h2><span className="count">{questions.length}</span></div>
+    <p className="subtle">Edit or reorder these questions. Removing one does not resolve its linked decision.</p>
     {questions.length === 0 && <p className="subtle">No client questions are queued.</p>}
     <div className="record-stack">
       {questions.map((q, index) => {
@@ -183,6 +193,11 @@ function DraftSection({ session, dispatch }: { session: Session; dispatch: Dispa
       </li>)}</ul> : <p className="subtle">No source claims have been accepted for this draft.</p>}
     </div>
     <div className="draft-group">
+      <h3>Pending source review</h3>
+      {draft.pending.length ? <ul className="plain-list">{draft.pending.map((item) => <li key={item.itemId}><JumpLink id={rowId(item.itemId)}>{item.description}</JumpLink> <span className="subtle">— Pending source review</span></li>)}</ul>
+        : <p className="subtle">No source claims are awaiting review.</p>}
+    </div>
+    <div className="draft-group">
       <h3>To be confirmed</h3>
       {draft.open.length ? <ul className="plain-list">{draft.open.map((item) => <li key={item.itemId}>{item.description} <span className="subtle">— To be confirmed</span></li>)}</ul>
         : <p className="subtle">No open decisions are listed.</p>}
@@ -193,7 +208,9 @@ function DraftSection({ session, dispatch }: { session: Session; dispatch: Dispa
           <p>{row.text}</p>
           <span className="tag neutral">{row.origin} — client confirmation needed</span>
           {row.original && <details className="technical"><summary>Compare with original</summary>
-            <p><strong>Source statement</strong> · {row.original.description}</p>
+            <p><strong>AI-proposed statement</strong> · {row.original.description}</p>
+            <p><strong>Exact client wording</strong></p>
+            <EvidenceLinks item={row.original} dispatch={dispatch} />
             <p><strong>Your wording</strong> · {row.text}</p>
           </details>}
         </div>
@@ -279,10 +296,12 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
 }) {
   const items = session.analysis?.items ?? [];
   const confirmed = items.filter((item) => isConfirmed(session, item));
-  const gaps = items.filter((item) => !isConfirmed(session, item) && !session.dismissed.has(item.itemId));
+  const gaps = items.filter((item) => item.reviewState !== 'Evidence error' && !isConfirmed(session, item) && !session.dismissed.has(item.itemId));
+  const unverified = items.filter((item) => item.reviewState === 'Evidence error');
   const excludedGaps = items.filter((item) => session.dismissed.has(item.itemId));
   const questions = activeQuestions(session);
   const analysis = session.analysis;
+  const pendingCount = confirmed.filter((item) => !session.accepted.has(item.itemId) && !session.editedBySourceId.has(item.itemId)).length;
   return <main className="page-inner workspace">
     <div className="workspace-intro">
       <h1 ref={headingRef} tabIndex={-1}>{analysis ? 'Review your project brief' : 'Manual draft'}</h1>
@@ -294,6 +313,7 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
       {analysis && <><JumpLink id="evidence-map">Evidence Map</JumpLink><JumpLink id="scope-xray">Scope X-ray</JumpLink><JumpLink id="questions">Questions</JumpLink></>}
       <JumpLink id="draft">Draft &amp; checklist</JumpLink><JumpLink id="handoff">Safe handoff</JumpLink>
     </nav>
+    {analysis && <p className="review-progress" role="status"><strong>Next:</strong> {pendingCount ? `Inspect ${pendingCount} source ${pendingCount === 1 ? 'claim' : 'claims'}` : 'Review open decisions and handoff'} <span aria-hidden="true">·</span> {gaps.length} open {gaps.length === 1 ? 'decision' : 'decisions'}</p>}
     <div className="workspace-grid">
       <SourcePane session={session} dispatch={dispatch} />
       <div className="review-stack">
@@ -318,6 +338,11 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
               <div className="record-stack">{excludedGaps.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
             </details>}
           </section>
+          {unverified.length > 0 && <section className="panel review-section" aria-labelledby="unverified-proposals">
+            <div className="panel-heading"><h2 id="unverified-proposals" tabIndex={-1}>Unverified proposals</h2><span className="count">{unverified.length}</span></div>
+            <p className="subtle">These proposals could not be verified against the request. Review the original wording; they are excluded from the draft and decision count.</p>
+            <div className="record-stack">{unverified.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
+          </section>}
           <QuestionQueue session={session} dispatch={dispatch} />
         </>}
         <DraftSection session={session} dispatch={dispatch} />

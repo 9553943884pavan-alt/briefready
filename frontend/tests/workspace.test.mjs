@@ -71,7 +71,7 @@ test('question removal and reordering change question copy without resolving gap
   assert.match(copiedQuestions, /2\. What are your visual references\?/);
   assert.match(copyDraft(state.session), /Identity of the third page — To be confirmed/);
   state = reducer(state, { type: 'dismiss', itemId: 'i5' });
-  assert.match(copyDraft(state.session), /Reviewer exclusions \(immaterial or duplicate\): 1/);
+  assert.match(copyDraft(state.session), /Excluded by reviewer as immaterial or duplicate, not answered by client: 1/);
   assert.doesNotMatch(copyQuestions(state.session), /visual references/);
 });
 
@@ -100,12 +100,12 @@ test('mismatched evidence is quarantined and mismatched source rejects the respo
   assert.deepEqual(analysis.items[0].evidence, []);
   const state = accept(inspect(reducer(initialState, { type: 'success', analysis }), 'i1'), 'i1');
   assert.match(sourceSection(state), /No source claims/);
-  assert.match(copyDraft(state.session), /Source evidence could not be verified — To be confirmed/);
+  assert.doesNotMatch(copyDraft(state.session), /Source evidence could not be verified — To be confirmed/);
   assert.doesNotMatch(copyDraft(state.session), /Build a three-page website — To be confirmed/);
   assert.throws(() => readAnalysis(payload, `${fixture.sourceText}\n`));
 });
 
-test('invalid Missing evidence remains an open decision but its dependent question is quarantined', () => {
+test('invalid Missing evidence and its dependent question are quarantined', () => {
   const payload = structuredClone(fixture);
   payload.items[6].reviewState = 'Evidence error';
   payload.items[6].evidence = [];
@@ -114,7 +114,7 @@ test('invalid Missing evidence remains an open decision but its dependent questi
   assert.equal(analysis.items[6].reviewState, 'Evidence error');
   assert.equal(analysis.questions.some((question) => question.itemIds.includes('i7')), false);
   const state = reducer(initialState, { type: 'success', analysis });
-  assert.match(copyDraft(state.session), /Source evidence could not be verified — To be confirmed/);
+  assert.doesNotMatch(copyDraft(state.session), /Source evidence could not be verified — To be confirmed/);
   assert.doesNotMatch(copyQuestions(state.session), /third/);
 });
 
@@ -140,4 +140,62 @@ test('manual recovery keeps the original source and explicitly labels the draft'
   assert.match(copyDraft(state.session), /Manual draft — no AI analysis performed/);
   assert.match(sourceSection(state), /No source claims/);
   assert.equal(copyQuestions(state.session), '');
+});
+
+test('pending source review is distinguished from unresolved decisions in draft and checklist', () => {
+  const state = sessionState();
+  const draft = copyDraft(state.session);
+  assert.match(draft, /Pending source review\n- Build a three-page website — Pending source review/);
+  assert.match(draft, /Identity of the third page — To be confirmed/);
+});
+
+test('an edited source record cannot be accepted until reverted and inspected again', () => {
+  let state = accept(inspect(sessionState(), 'i2'), 'i2');
+  state = reducer(state, { type: 'editorOpen', editor: { target: { type: 'source', id: 'i2' }, text: 'Include a landing page', category: 'deliverable' } });
+  state = reducer(state, { type: 'editorSave' });
+  state = accept(inspect(state, 'i2'), 'i2');
+  assert.equal(state.session.accepted.has('i2'), false);
+  assert.match(copyDraft(state.session), /Include a landing page \(User edited — client confirmation needed\)/);
+  assert.doesNotMatch(sourceSection(state), /Home page/);
+});
+
+test('unverified Missing proposal is excluded from draft and cannot be dismissed as a gap', () => {
+  const payload = structuredClone(fixture);
+  payload.items[6].reviewState = 'Evidence error';
+  payload.items[6].evidence = [];
+  const analysis = readAnalysis(payload, fixture.sourceText);
+  let state = reducer(initialState, { type: 'success', analysis });
+  state = reducer(state, { type: 'dismiss', itemId: 'i7' });
+  assert.equal(state.session.dismissed.has('i7'), false);
+  assert.doesNotMatch(copyDraft(state.session), /Identity of the third page|Source evidence could not be verified/);
+  state = reducer(state, { type: 'editorOpen', editor: { target: null, text: 'Confirm the third page', category: 'deliverable' } });
+  state = reducer(state, { type: 'editorSave' });
+  assert.match(copyDraft(state.session), /Confirm the third page \(User added — client confirmation needed\)/);
+});
+
+
+test('restoring a demoted claim requires fresh inspection and acceptance', () => {
+  let state = accept(inspect(sessionState(), 'i1'), 'i1');
+  state = reducer(state, { type: 'demote', itemId: 'i1' });
+  state = reducer(state, { type: 'dismiss', itemId: 'i1' });
+  state = reducer(state, { type: 'restoreDemotion', itemId: 'i1' });
+  assert.equal(state.session.dismissed.has('i1'), false);
+  assert.equal(state.session.inspected.has('i1'), false);
+  assert.equal(state.session.selection, null);
+  assert.match(copyDraft(state.session), /Build a three-page website — Pending source review/);
+  state = accept(state, 'i1');
+  assert.doesNotMatch(sourceSection(state), /Build a three-page website/);
+  state = accept(inspect(state, 'i1'), 'i1');
+  assert.match(sourceSection(state), /Build a three-page website/);
+});
+
+
+test('demoting an edited claim keeps its replacement labeled and avoids a duplicate commitment', () => {
+  let state = accept(inspect(sessionState(), 'i2'), 'i2');
+  state = reducer(state, { type: 'editorOpen', editor: { target: { type: 'source', id: 'i2' }, text: 'Include a landing page', category: 'deliverable' } });
+  state = reducer(state, { type: 'editorSave' });
+  state = reducer(inspect(state, 'i2'), { type: 'demote', itemId: 'i2' });
+  assert.equal(state.session.demoted.has('i2'), true);
+  assert.match(copyDraft(state.session), /Include a landing page \(User edited — client confirmation needed\)/);
+  assert.doesNotMatch(copyDraft(state.session), /Include a Home page/);
 });

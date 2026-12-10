@@ -82,7 +82,7 @@ select { padding: 8px 12px; min-height: 40px; }
 .workspace-intro p { margin-top: 8px; overflow-wrap: anywhere; }
 .workspace-nav { display: flex; flex-wrap: wrap; gap: 2px 18px; margin-bottom: 24px; padding: 6px 0; border-block: 1px solid var(--border); }
 .workspace-nav a { display: inline-flex; align-items: center; min-height: 36px; font-size: .875rem; font-weight: 650; }
-.workspace-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 24px; align-items: start; }
+.workspace-grid { display: grid; grid-template-columns: minmax(260px, 1fr) minmax(0, 2fr); gap: 24px; align-items: start; }
 .review-stack { display: grid; gap: 20px; min-width: 0; }
 .review-section > .subtle { margin-top: 8px; }
 .record-stack { display: grid; gap: 12px; }
@@ -165,3 +165,23 @@ select { padding: 8px 12px; min-height: 40px; }
   .record { padding: 12px; }
   .preview-block textarea { font-size: 1rem; }
 }
+
+@media (min-width: 1300px) {
+  .review-section > .record-stack { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+}
+
+/* Keep review navigation and source context legible while the workspace grows. */
+.workspace-nav { gap: 6px; border-block: 0; padding: 0; margin-bottom: 12px; }
+.workspace-nav a { min-height: 36px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); text-decoration: none; }
+.workspace-nav a:hover { border-color: var(--brand); background: var(--surface-soft); }
+.review-progress { margin-bottom: 20px; color: var(--muted); font-size: .875rem; }
+.review-progress strong { color: var(--ink); }
+.source-hint { margin-top: 10px; color: var(--muted); font-size: .875rem; }
+.source-pane { max-height: calc(100vh - 32px); overflow: auto; }
+@media (max-width: 899px) { .source-pane { max-height: none; overflow: visible; } }
+@media (max-width: 600px) {
+  .workspace-nav { gap: 6px; }
+  .workspace-nav a { min-height: 40px; font-size: .8125rem; }
+}
+
+.tag.unverified { color: var(--error); background: #fcebec; }
