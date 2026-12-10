@@ -4,7 +4,7 @@
 
 This repository contains the Round 1 planning record and the Round 2 implementation. The current registered team is **Team_Sharignan**; the submitted Round 1 PDF used the earlier team name **The_King**. The solo participant is Thunuguntla Venkata Pavan Kumar.
 
-## Local Stage 1 setup
+## Local development setup
 
 Requirements: Python 3.12 and Node.js 24 or compatible current versions. Use a Groq **Free** API key for live analysis. Copy [`.env.example`](.env.example) to `backend/.env`, replace the placeholder value, and keep that file local. The key is read only by the Python backend. Never place it in frontend environment variables, source code, commits, screenshots, or shared logs.
 
@@ -33,7 +33,7 @@ The checked-in [shared fixture](shared/analysis.fixture.json) is synthetic data 
 
 React, Vite, TypeScript, and CSS form one responsive page. FastAPI and Pydantic validate a single Groq structured response, exact quotes, and source spans. The browser holds review/edit state for the current session and derives two copy previews. There is no database, account system, or project history.
 
-Only a valid, unchanged, individually inspected and accepted **Source Confirmed** item may appear in the source-backed portion of the copied brief. Unanswered decisions remain **To be confirmed**. Reviewer edits and additions retain **client confirmation needed** labels. The [implementation contract](shared/analysis-contract.md) fixes the API shape for Stage 1.
+Only a valid, unchanged, individually inspected and accepted **Source Confirmed** item may appear in the source-backed portion of the copied brief. Pending source review and unresolved decisions remain separately labeled. Reviewer edits and additions retain **client confirmation needed** labels. Invalid evidence appears only as an unverified proposal and is excluded from the copied brief. The [implementation contract](shared/analysis-contract.md) fixes the API shape.
 
 ## Tests
 
@@ -42,13 +42,14 @@ cd backend
 .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .\.venv\Scripts\python.exe -m pytest -q
 .\.venv\Scripts\python.exe -m ruff check app tests
+.\.venv\Scripts\python.exe -m ruff format --check app tests
 
 cd ..\frontend
 npm test
 npm run build
 ```
 
-See the [Stage 1 handoff](round-2/01-stage-1-handoff.md) for observed results, known limits, and the next gate once verification is complete.
+See the [Stage 2 handoff](round-2/02-stage-2-handoff.md) for the latest observed results, known limits and the next gate. Stage 1 remains recorded in its [earlier handoff](round-2/01-stage-1-handoff.md).
 
 ## Contribution and reuse
 
