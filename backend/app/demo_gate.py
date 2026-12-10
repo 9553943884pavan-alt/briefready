@@ -25,12 +25,20 @@ class DemoGate:
             while self._day and now - self._day[0] >= 86_400:
                 self._day.popleft()
 
+            minute_wait = (
+                max(1, int(61 - (now - self._minute[0])))
+                if len(self._minute) >= 8
+                else 0
+            )
+            day_wait = (
+                max(1, int(86_401 - (now - self._day[0])))
+                if len(self._day) >= 80
+                else 0
+            )
+            if minute_wait or day_wait:
+                return max(minute_wait, day_wait)
             if self._active >= 2:
                 return 5
-            if len(self._minute) >= 8:
-                return max(1, int(61 - (now - self._minute[0])))
-            if len(self._day) >= 80:
-                return max(1, int(86_401 - (now - self._day[0])))
 
             self._minute.append(now)
             self._day.append(now)

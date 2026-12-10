@@ -54,7 +54,9 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
         <h2 id="original-request" tabIndex={-1}>Original request</h2>
         <span className="tag neutral">Read only</span>
       </div>
-      {!selection && <p className="source-hint">Choose <strong>Inspect source</strong> on a requirement to see its wording here.</p>}
+      {!selection && <p className="source-hint">{session.analysis
+        ? <>Choose <strong>Inspect source</strong> on a requirement to see its wording here.</>
+        : 'Your original request stays here while you write a manual draft.'}</p>}
       <div className="source-scroll">
         <div className="source-text">{segments.map(({ start, text, ranges }) => {
           const active = Boolean(selectedEvidence && start >= selectedEvidence.span.start && start < selectedEvidence.span.end);
@@ -65,7 +67,7 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
             : <Fragment key={start}>{text}</Fragment>;
         })}</div>
       </div>
-      {!selection && <div className="source-guide"><span className="guide-icon" aria-hidden="true">↗</span><p><strong>Keep the original in view</strong><br />Choose a quote to compare it with the request before accepting.</p></div>}
+      {!selection && session.analysis && <div className="source-guide"><span className="guide-icon" aria-hidden="true">↗</span><p><strong>Keep the original in view</strong><br />Choose a quote to compare it with the request before accepting.</p></div>}
       {selectedItem && selectedEvidence && <div className="source-context">
         <div className="eyebrow" id="selected-source-label">Selected wording for {selectedItem.description}</div>
         {selectedConfirmed && <p>{edited ? 'This statement has edited draft wording. Revert that edit before accepting the original source claim.' : accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim? A matching quote alone does not establish its meaning.'}</p>}

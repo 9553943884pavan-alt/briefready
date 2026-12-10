@@ -37,7 +37,10 @@ def test_minute_and_day_budgets_recover(monkeypatch) -> None:
                 assert await gate.acquire() is None
                 await gate.release()
 
-        assert await gate.acquire() >= 1
+        first_wait = await gate.acquire()
+        assert first_wait is not None and first_wait > 85_000
+        clock[0] += 61
+        assert await gate.acquire() == first_wait - 61
 
         clock[0] = 100.0 + 86_401
         assert await gate.acquire() is None

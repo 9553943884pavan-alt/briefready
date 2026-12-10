@@ -8,6 +8,12 @@ import { ReviewWorkspace } from './ReviewWorkspace.tsx';
 
 const synthetic = "Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.";
 
+function retryDelayLabel(seconds: number): string {
+  if (seconds >= 3_600) return `${Math.ceil(seconds / 3_600)} hours`;
+  if (seconds >= 60) return `${Math.ceil(seconds / 60)} minutes`;
+  return `${seconds} seconds`;
+}
+
 export function App() {
   const [state, dispatch] = useReducer(reducer, initialState);
   const [retryReady, setRetryReady] = useState(false);
@@ -74,7 +80,7 @@ export function App() {
 
   const failure = state.request.phase === 'error' ? state.request.error : null;
   const waitingToRetry = retryAt > 0 && !retryReady;
-  const retryLabel = waitingToRetry ? `Retry available in ${failure?.retryAfterSeconds} seconds` : 'Retry analysis';
+  const retryLabel = waitingToRetry ? `Retry after ${retryDelayLabel(failure?.retryAfterSeconds ?? 0)}` : 'Retry analysis';
 
   return (
     <div className="page">

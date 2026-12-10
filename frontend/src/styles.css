@@ -200,7 +200,7 @@ select { padding: 8px 12px; min-height: 40px; }
 .entry-form { max-width: 760px; margin: auto; padding: 28px; border-color: #d4dfd9; border-radius: 18px; box-shadow: 0 18px 55px #173d3020; }
 .entry-label label { display: block; font-size: 1.12rem; }
 .form-step { display: block; margin-bottom: 5px; color: var(--brand); font-size: .7rem; letter-spacing: .1em; font-weight: 750; }
-.entry-form textarea { background: #fbfcf9; border-color: #a9bdb5; min-height: 190px; padding: 16px; }
+.entry-form textarea { background: #fbfcf9; border-color: var(--control-border); min-height: 190px; padding: 16px; }
 .entry-actions .button { min-height: 48px; padding-inline: 20px; }
 .example-note { margin-top: 12px; font-size: .8125rem; color: var(--muted); }
 .privacy { margin-top: 16px; }
@@ -291,6 +291,6 @@ select { padding: 8px 12px; min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) { .workspace-nav a:hover, .button.primary:not(:disabled):hover { transform: none; } }
 
-.workspace-intro h1:focus { outline-color: #9bc9b7; outline-width: 2px; border-radius: 4px; }
+.workspace-intro h1:focus { outline-color: var(--brand); outline-width: 2px; border-radius: 4px; }
 .questions-section .record > textarea { min-height: 112px; }
 .loading-note { margin-top: 12px; color: var(--brand); font-size: .875rem; font-weight: 600; }
