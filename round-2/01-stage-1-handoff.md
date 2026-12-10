@@ -45,6 +45,8 @@ Open `http://127.0.0.1:5173/`. The Vite development proxy forwards `/analyze` an
 | Automated checks | Backend: **36 passed**; Ruff lint and format checks passed; `pip check` found no broken requirements. Frontend: **9 passed**; TypeScript and Vite production build passed. |
 | Secret handling | Both `.env` paths are Git-ignored. Source scan found zero Groq key-like prefixes in app code/docs. API errors and tested logs omit key, raw request and provider body. |
 
+An independent final read-only audit reran the 36 backend and 9 frontend tests and found **no remaining Stage 1 blocker** after the recorded fixes. It retained the general same-project contradiction limit below for Stage 2.
+
 Screenshots from actual browser checks: [complete live analysis](stage1-live-analysis.png), [edited handoff example](stage1-workspace.png), [mobile viewport](stage1-mobile.png). The edited screenshot captures a separate partial live response and is not the final provider result. The local development URL is available while both terminals remain running; no public website exists yet.
 
 ## Tests and repo history
