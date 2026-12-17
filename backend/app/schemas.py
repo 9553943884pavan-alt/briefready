@@ -82,6 +82,7 @@ class Span(BaseModel):
 
 
 class Evidence(BaseModel):
+    messageId: Literal["m0"]
     quote: str
     occurrence: int
     span: Span
@@ -119,6 +120,7 @@ class View(BaseModel):
 
 
 class AnalysisResponse(BaseModel):
+    schemaVersion: Literal[2] = 2
     analysisStatus: Literal["complete", "partial"]
     providerUsed: Literal["groq"] = "groq"
     modelUsed: str

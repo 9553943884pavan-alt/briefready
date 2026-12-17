@@ -117,6 +117,7 @@ def test_health_and_missing_configuration() -> None:
     [
         (b'{"requestText":', 400, "INVALID_INPUT"),
         (b'{"requestText":12}', 400, "INVALID_INPUT"),
+        (b'{"requestText":"Home","messageId":"m0"}', 400, "INVALID_INPUT"),
         (b'{"requestText":"\\ud800"}', 400, "INVALID_INPUT"),
         (b'{"requestText":" \\t\\n"}', 422, "EMPTY_INPUT"),
         (
@@ -182,11 +183,13 @@ def test_one_strict_call_preserves_source_and_overlapping_unicode_offsets(
     assert request_payload["model"] == "openai/gpt-oss-120b"
     assert request_payload["response_format"]["type"] == "json_schema"
     assert request_payload["response_format"]["json_schema"]["strict"] is True
+    assert "messageId" not in json.dumps(request_payload["response_format"])
     assert (
         json.loads(request_payload["messages"][1]["content"])["requestText"] == source
     )
 
     analysis = response.json()
+    assert analysis["schemaVersion"] == 2
     assert analysis["analysisStatus"] == "complete"
     assert analysis["providerUsed"] == "groq"
     assert analysis["modelUsed"] == "openai/gpt-oss-120b"
@@ -194,6 +197,7 @@ def test_one_strict_call_preserves_source_and_overlapping_unicode_offsets(
     assert analysis["items"][0]["reviewState"] == "Needs review"
     evidence = analysis["items"][0]["evidence"][0]
     assert evidence == {
+        "messageId": "m0",
         "quote": "aba",
         "occurrence": 1,
         "span": {"start": 10, "end": 13},
@@ -206,14 +210,24 @@ def test_one_strict_call_preserves_source_and_overlapping_unicode_offsets(
     assert analysis["checklist"]["rows"][1]["text"] == "Target date: To be confirmed"
 
 
-def test_partial_records_and_questions_keep_valid_siblings(fake_groq) -> None:
+@pytest.mark.parametrize(
+    "invalid_evidence",
+    [
+        {"quote": "Contact"},
+        {"quote": "Contact", "occurrence": 0, "messageId": "m0"},
+        {"quote": "Contact", "occurrence": 0, "messageId": "m1"},
+    ],
+)
+def test_partial_records_and_questions_keep_valid_siblings(
+    fake_groq, invalid_evidence
+) -> None:
     requests = fake_groq(
         lambda _: completion(
             {
                 "items": [
                     item(12, "Build Home", "Home"),
                     item(13, "Build About", "About"),
-                    item(14, "Use Contact", "Contact", evidence=[{"quote": "Contact"}]),
+                    item(14, "Use Contact", "Contact", evidence=[invalid_evidence]),
                     item(
                         15, "Untrusted proposed fields", "Home", sourceText="fabricated"
                     ),

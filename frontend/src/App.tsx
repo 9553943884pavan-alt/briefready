@@ -54,14 +54,15 @@ export function App() {
     const retry = request.phase === 'error';
     if (retry && (state.retryUsed || !request.error.retryable || request.retryAt > Date.now())) return;
     inFlight.current = true;
-    dispatch({ type: 'start', retry });
+    const requestId = crypto.getRandomValues(new Uint32Array(4)).join('-');
+    dispatch({ type: 'start', requestId, retry });
     setRetryReady(false);
     try {
       const analysis = await analyzeRequest(input);
-      dispatch({ type: 'success', analysis });
+      dispatch({ type: 'success', requestId, analysis });
     } catch (failure) {
       const error = failure as AnalysisError;
-      dispatch({ type: 'failure', error, retryAt: error.retryAfterSeconds ? Date.now() + error.retryAfterSeconds * 1000 : 0 });
+      dispatch({ type: 'failure', requestId, error, retryAt: error.retryAfterSeconds ? Date.now() + error.retryAfterSeconds * 1000 : 0 });
     } finally {
       inFlight.current = false;
     }

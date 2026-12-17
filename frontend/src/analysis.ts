@@ -11,7 +11,10 @@ export const CATEGORIES = {
 };
 
 export type Category = keyof typeof CATEGORIES;
-export type Evidence = { quote: string; occurrence: number; span: { start: number; end: number } };
+export type SourceMessage = Readonly<{ messageId: string; kind: 'request' | 'reply'; ordinal: number; text: string }>;
+export const originalMessage = (text: string): SourceMessage =>
+  Object.freeze({ messageId: 'm0', kind: 'request', ordinal: 0, text });
+export type Evidence = { messageId: string; quote: string; occurrence: number; span: { start: number; end: number } };
 export type Item = {
   itemId: string;
   description: string;
@@ -50,11 +53,13 @@ const stringArray = (value: unknown): value is string[] => Array.isArray(value) 
 const category = (value: unknown): value is Category => typeof value === 'string' && Object.hasOwn(CATEGORIES, value);
 
 function evidenceShape(value: unknown): value is Evidence {
-  return object(value) && nonblank(value.quote) && natural(value.occurrence) && object(value.span)
+  return object(value) && nonblank(value.messageId) && nonblank(value.quote) && natural(value.occurrence) && object(value.span)
     && natural(value.span.start) && natural(value.span.end);
 }
 
-export function validEvidence(sourceText: string, evidence: Evidence): boolean {
+export function validEvidence(message: SourceMessage, evidence: Evidence): boolean {
+  if (evidence.messageId !== message.messageId) return false;
+  const sourceText = message.text;
   const { quote, occurrence, span: { start, end } } = evidence;
   const points = Array.from(sourceText);
   if (start >= end || end > points.length || points.slice(start, end).join('') !== quote) return false;
@@ -70,7 +75,7 @@ export function validEvidence(sourceText: string, evidence: Evidence): boolean {
   return false;
 }
 
-function readItem(value: unknown, sourceText: string): Item | null {
+function readItem(value: unknown, message: SourceMessage, legacy: boolean): Item | null {
   if (!object(value) || !nonblank(value.itemId) || !nonblank(value.description) || !category(value.category)
     || (value.status !== 'Confirmed' && value.status !== 'Unclear' && value.status !== 'Missing')
     || value.origin !== 'Source' || (value.reviewState !== 'Needs review' && value.reviewState !== 'Evidence error')
@@ -78,14 +83,19 @@ function readItem(value: unknown, sourceText: string): Item | null {
     || (value.impact !== null && typeof value.impact !== 'string')) return null;
 
   const conflicting = value.conflictsWith.length > 0;
-  const invalidEvidence = value.reviewState === 'Evidence error' || (value.status === 'Missing'
-    ? value.evidence.length !== 0
-    : value.evidence.length === 0 || value.evidence.some((e) => !evidenceShape(e) || !validEvidence(sourceText, e)));
+  const evidence = value.evidence.map((entry: unknown) => {
+    if (!legacy || !object(entry)) return entry;
+    if (Object.hasOwn(entry, 'messageId')) throw invalidResponse;
+    return { ...entry, messageId: message.messageId };
+  });
+  const verified = value.reviewState !== 'Evidence error'
+    && (value.status === 'Missing') === (evidence.length === 0)
+    && evidence.every((e): e is Evidence => evidenceShape(e) && validEvidence(message, e));
   return {
     itemId: value.itemId, description: value.description, category: value.category, origin: value.origin,
-    status: conflicting || (invalidEvidence && value.status !== 'Missing') ? 'Unclear' : value.status,
-    reviewState: invalidEvidence ? 'Evidence error' : value.reviewState,
-    evidence: invalidEvidence ? [] : value.evidence,
+    status: conflicting || (!verified && value.status !== 'Missing') ? 'Unclear' : value.status,
+    reviewState: verified ? value.reviewState : 'Evidence error',
+    evidence: verified ? evidence : [],
     conflictsWith: value.conflictsWith, impact: value.impact,
   };
 }
@@ -104,10 +114,14 @@ export function readAnalysis(payload: unknown, sourceText: string): Analysis {
     || !Array.isArray(payload.items) || !Array.isArray(payload.questions) || !stringArray(payload.validationWarnings)
     || !hasRows(payload.brief) || !hasRows(payload.checklist)) throw invalidResponse;
 
+  // Only the original, unversioned single-request envelope may omit message IDs.
+  const legacy = !Object.hasOwn(payload, 'schemaVersion');
+  if ((!legacy && payload.schemaVersion !== 2) || Object.hasOwn(payload, 'messages')) throw invalidResponse;
+  const original = originalMessage(sourceText);
   const items = new Map<string, Item>();
   let invalidRecords = false;
   for (const rawItem of payload.items) {
-    const item = readItem(rawItem, sourceText);
+    const item = readItem(rawItem, original, legacy);
     if (!item || items.has(item.itemId)) {
       invalidRecords = true;
       if (item) items.set(item.itemId, { ...items.get(item.itemId)!, status: 'Unclear', reviewState: 'Evidence error', evidence: [] });

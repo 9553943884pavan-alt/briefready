@@ -95,6 +95,7 @@ def locate_evidence(source: str, raw_evidence: object) -> Evidence:
     if source[start:end] != evidence.quote:
         raise ValueError("Evidence does not match its source slice")
     return Evidence(
+        messageId="m0",
         quote=evidence.quote,
         occurrence=evidence.occurrence,
         span=Span(start=start, end=end),

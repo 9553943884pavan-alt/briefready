@@ -31,9 +31,12 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   const markRef = useRef<HTMLElement>(null);
   const { selection } = session;
   const items = session.analysis?.items;
-  const segments = useMemo(() => sourceSegments(session.sourceText, items ?? []), [session.sourceText, items]);
   const selectedItem = items?.find((item) => item.itemId === selection?.itemId);
   const selectedEvidence = selection && selectedItem?.evidence[selection.index];
+  const message = selectedEvidence
+    ? session.messages.find((entry) => entry.messageId === selectedEvidence.messageId)
+    : session.messages[0];
+  const segments = useMemo(() => message ? sourceSegments(message, items ?? []) : [], [message, items]);
   const selectedConfirmed = selectedItem && isConfirmed(session, selectedItem);
   const accepted = selectedItem && session.accepted.has(selectedItem.itemId);
   const edited = selectedItem && session.editedBySourceId.has(selectedItem.itemId);
@@ -51,7 +54,7 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   return (
     <aside className="panel source-pane" aria-labelledby="original-request">
       <div className="panel-heading">
-        <h2 id="original-request" tabIndex={-1}>Original request</h2>
+        <h2 id="original-request" tabIndex={-1}>{message?.kind === 'reply' ? `Reply ${message.ordinal}` : 'Original request'}</h2>
         <span className="tag neutral">Read only</span>
       </div>
       {!selection && <p className="source-hint">{session.analysis
@@ -68,7 +71,7 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
         })}</div>
       </div>
       {!selection && session.analysis && <div className="source-guide"><span className="guide-icon" aria-hidden="true">↗</span><p><strong>Keep the original in view</strong><br />Choose a quote to compare it with the request before accepting.</p></div>}
-      {selectedItem && selectedEvidence && <div className="source-context">
+      {message && selectedItem && selectedEvidence && <div className="source-context">
         <div className="eyebrow" id="selected-source-label">Selected wording for {selectedItem.description}</div>
         {selectedConfirmed && <p>{edited ? 'This statement has edited draft wording. Revert that edit before accepting the original source claim.' : accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim? A matching quote alone does not establish its meaning.'}</p>}
         <div className="button-row">

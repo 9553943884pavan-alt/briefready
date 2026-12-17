@@ -1,12 +1,14 @@
-import { CATEGORIES } from './analysis.ts';
-import type { Analysis, AnalysisError, Category, Evidence, Item, Question } from './analysis.ts';
+import { CATEGORIES, originalMessage } from './analysis.ts';
+import type { Analysis, AnalysisError, Category, Evidence, Item, Question, SourceMessage } from './analysis.ts';
 
 export type DraftEditor = { target: { type: 'source' | 'added'; id: string } | null; text: string; category: Category };
 type AddedRow = { id: string; text: string; category: Category };
 type Selection = { itemId: string; index: number; navigation: number };
 
 export type Session = {
-  sourceText: string;
+  readonly schemaVersion: 2;
+  readonly sessionId: string;
+  readonly messages: readonly [SourceMessage, ...SourceMessage[]];
   analysis: Analysis | null;
   questions: Question[];
   selection: Selection | null;
@@ -20,7 +22,8 @@ export type Session = {
   preview: boolean;
 };
 
-type RequestState = { phase: 'idle' } | { phase: 'loading' } | { phase: 'error'; error: AnalysisError; retryAt: number };
+type RequestState = { phase: 'idle' } | { phase: 'loading'; requestId: string }
+  | { phase: 'error'; requestId: string; error: AnalysisError; retryAt: number };
 export type Workspace = {
   input: string;
   synthetic: boolean;
@@ -48,15 +51,16 @@ type ReviewAction =
 
 export type Action = ReviewAction
   | { type: 'input'; input: string; synthetic?: boolean }
-  | { type: 'start'; retry: boolean }
-  | { type: 'success'; analysis: Analysis }
-  | { type: 'failure'; error: AnalysisError; retryAt: number }
+  | { type: 'start'; requestId: string; retry: boolean }
+  | { type: 'success'; requestId: string; analysis: Analysis }
+  | { type: 'failure'; requestId: string; error: AnalysisError; retryAt: number }
   | { type: 'manual' | 'newRequest' }
   | { type: 'copy'; value: Workspace['copy'] };
 
-function createSession(sourceText: string, analysis: Analysis | null): Session {
+function createSession(sessionId: string, sourceText: string, analysis: Analysis | null): Session {
   return {
-    sourceText, analysis, questions: analysis?.questions ?? [], selection: null, inspected: new Set(),
+    schemaVersion: 2, sessionId, messages: [originalMessage(sourceText)],
+    analysis, questions: analysis?.questions ?? [], selection: null, inspected: new Set(),
     accepted: new Set(), demoted: new Set(), dismissed: new Set(), editedBySourceId: new Map(), added: [],
     editor: null, preview: false,
   };
@@ -164,13 +168,16 @@ export function reducer(state: Workspace, action: Action): Workspace {
     case 'input':
       return { ...state, input: action.input, synthetic: action.synthetic ?? false, request: { phase: 'idle' }, retryUsed: false };
     case 'start':
-      return { ...state, request: { phase: 'loading' }, retryUsed: action.retry, copy: null };
+      return { ...state, request: { phase: 'loading', requestId: action.requestId }, retryUsed: action.retry, copy: null };
     case 'success':
-      return { ...state, request: { phase: 'idle' }, session: createSession(action.analysis.sourceText, action.analysis) };
+      if (state.request.phase !== 'loading' || state.request.requestId !== action.requestId) return state;
+      return { ...state, request: { phase: 'idle' }, session: createSession(action.requestId, action.analysis.sourceText, action.analysis) };
     case 'failure':
-      return { ...state, request: { phase: 'error', error: action.error, retryAt: action.retryAt } };
+      if (state.request.phase !== 'loading' || state.request.requestId !== action.requestId) return state;
+      return { ...state, request: { phase: 'error', requestId: action.requestId, error: action.error, retryAt: action.retryAt } };
     case 'manual':
-      return { ...state, request: { phase: 'idle' }, session: createSession(state.input, null), copy: null };
+      if (state.request.phase !== 'error') return state;
+      return { ...state, request: { phase: 'idle' }, session: createSession(state.request.requestId, state.input, null), copy: null };
     case 'newRequest':
       return initialState;
     case 'copy':
@@ -193,7 +200,8 @@ export function projectDraft(session: Session) {
     const unchanged = isConfirmed(session, item) && session.inspected.has(item.itemId)
       && session.accepted.has(item.itemId) && !session.editedBySourceId.has(item.itemId);
     const edit = session.editedBySourceId.get(item.itemId);
-    if (!session.dismissed.has(item.itemId) && item.reviewState !== 'Evidence error' && !unchanged && !edit) open.push(item);
+    if (!session.dismissed.has(item.itemId) && item.reviewState !== 'Evidence error' && !unchanged
+      && (!edit || item.status !== 'Confirmed')) open.push(item);
     if (edit) user.push({ id: item.itemId, category: item.category, text: edit, origin: 'User edited', original: item });
     else if (unchanged) source.push(item);
   }
@@ -243,9 +251,10 @@ export function copyQuestions(session: Session): string {
   ].join('\n');
 }
 
-export function sourceSegments(sourceText: string, items: Item[]) {
-  const points = Array.from(sourceText);
-  const ranges = items.flatMap((item) => item.evidence.map((evidence, index) => ({ item, evidence, index })));
+export function sourceSegments(message: SourceMessage, items: Item[]) {
+  const points = Array.from(message.text);
+  const ranges = items.flatMap((item) => item.evidence.flatMap((evidence, index) =>
+    evidence.messageId === message.messageId ? [{ item, evidence, index }] : []));
   const offsets = new Set([0, points.length]);
   for (const { evidence } of ranges) {
     offsets.add(evidence.span.start);
