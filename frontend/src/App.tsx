@@ -7,7 +7,7 @@ import { initialState, reducer } from './workspace.ts';
 import { LanguageChoice } from './OutputLanguage.tsx';
 import { ReviewWorkspace } from './ReviewWorkspace.tsx';
 import type { User } from 'firebase/auth';
-import type { Saved } from './savedBriefs.ts';
+import type { DemoBriefs, Saved } from './savedBriefs.ts';
 
 const pages = ['login', 'signup', 'recover', 'account', 'verify', 'briefs', 'save'] as const;
 function currentPage() {
@@ -35,12 +35,13 @@ export function App() {
   const [cloud, setCloud] = useState<Cloud | null>(null);
   const [accountError, setAccountError] = useState('');
   const [user, setUser] = useState<User | null>(null);
+  const [demo, setDemo] = useState<DemoBriefs | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const [verified, setVerified] = useState(false);
   const [accountRequested, setAccountRequested] = useState(() => Boolean(currentPage()) || hasAccountSession());
   const [writing, setWriting] = useState(false);
   const reviewEpoch = useRef(0);
-  const owner = useRef<string | null>(null);
+  const owner = useRef<string | DemoBriefs | null>(null);
 
   useEffect(() => {
     const route = () => {
@@ -67,7 +68,7 @@ export function App() {
           if (next) sessionStorage.setItem('briefready.active', '1');
           else sessionStorage.removeItem('briefready.active');
         } catch { /* The SDK owns credentials. This hint only defers loading. */ }
-        if (owner.current && owner.current !== next?.uid) {
+        if (owner.current !== null && owner.current !== next?.uid) {
           // Drop all account-bound component state, in-flight callbacks and memory caches.
           reviewEpoch.current++;
           dispatch({ type: 'newRequest' });
@@ -152,12 +153,30 @@ export function App() {
     requestAnimationFrame(() => inputRef.current?.focus());
   }
 
+  function startDemo() {
+    if (!cloud || user || cloud.auth.currentUser || writing || busy) return;
+    const briefs: DemoBriefs = new Map();
+    owner.current = briefs;
+    setDemo(briefs);
+    if (!state.input) dispatch({ type: 'input', synthetic: true,
+      input: 'हमें तीन पेज की वेबसाइट चाहिए। Home और Contact रखें। Design modern हो। जल्दी लॉन्च करें।' });
+    home();
+  }
+
+  function exitDemo() {
+    if ((state.session || demo?.size) && !window.confirm('Exit the demo and clear this review and all demo saves?')) return;
+    history.replaceState(null, '', location.pathname);
+    location.reload();
+  }
+
   const failure = state.request.phase === 'error' ? state.request.error : null;
   const waitingToRetry = retryAt > 0 && !retryReady;
   const retryLabel = waitingToRetry ? `Retry after ${retryDelayLabel(failure?.retryAfterSeconds ?? 0)}` : 'Retry analysis';
   const library = page === 'briefs' || page === 'save';
+  const reader = demo ?? user;
   const epoch = reviewEpoch.current;
-  const accountPage = library ? user ? 'verify' : 'login' : page;
+  const accountPage = library ? user ? 'verify' : 'login' : demo ? undefined : page;
+  const sameOwner = () => demo ? demo === owner.current && !cloud?.auth.currentUser : Boolean(user && cloud?.auth.currentUser?.uid === user.uid);
 
   return (
     <div className="page">
@@ -168,17 +187,19 @@ export function App() {
             BriefReady
           </a>
           <nav className="site-nav" aria-label="Workspace">
-            {page ? <a href="#/">{user ? 'Workspace' : 'Continue as guest'}</a>
+            {page && accountPage ? <a href="#/">{reader ? 'Workspace' : 'Continue as guest'}</a>
               : state.session && <button className="button secondary small" onClick={newRequest}>New request</button>}
-            {user && cloud ? <>
-              {state.session && !page && <a className="button primary small" href="#/save">Save brief</a>}
+            {reader && cloud ? <>
+              {state.session && !accountPage && <a className="button primary small" href="#/save">Save brief</a>}
               <a href="#/briefs">My Briefs</a>
+              {demo ? <button className="text-button" onClick={exitDemo}>Exit demo</button> : <>
               <a href="#/account">Account</a>
               <button className="text-button" onClick={() => {
                 if (!state.input || window.confirm('Log out and clear this device’s current review? Unsaved changes will be lost.')) {
                   void cloud.signOut(cloud.auth).catch(() => setAccountError('Log out failed. Try again before leaving this device.'));
                 }
               }}>Log out</button>
+              </>}
             </> : <>
               {page !== 'login' && <a href="#/login">Log in</a>}
               {page !== 'signup' && <a href="#/signup" className="button primary small">Sign up</a>}
@@ -186,24 +207,26 @@ export function App() {
           </nav>
         </div>
       </header>
+      {demo && <div role="status" className="demo-banner"><strong>Demo account</strong> · Saves stay in this tab and clear on refresh or exit.</div>}
       {accountError && (page || user) && <p role="alert" className="page-inner notice error">{accountError}</p>}
       {writing && <p role="status" className="page-inner">Updating My Briefs…</p>}
       {page && accountPage ? !cloud ? <main className="page-inner library">
         {!accountError && <p role="status">Opening your account…</p>}<a href="#/">Continue as guest</a>
-      </main> : library && user && verified ?
-        <cloud.Library key={user.uid + page} db={cloud.db} user={user} session={state.session}
+      </main> : library && reader && (demo || verified) ?
+        <cloud.Library key={(user?.uid ?? 'demo') + page} db={cloud.db} user={reader} session={state.session}
           saved={saved} writing={writing} setWriting={setWriting} onNew={newRequest} saving={page === 'save'}
           onSaved={record => {
-            if (reviewEpoch.current === epoch && cloud.auth.currentUser?.uid === user.uid) setSaved(record);
+            if (reviewEpoch.current === epoch && sameOwner()) setSaved(record);
           }}
           onOpen={(session, record) => {
-            if (cloud.auth.currentUser?.uid !== user.uid || (state.input && !window.confirm('Replace current work? Unsaved changes will be lost.'))) return;
+            if (!sameOwner() || (state.input && !window.confirm('Replace current work? Unsaved changes will be lost.'))) return;
             reviewEpoch.current++;
             setSaved(record);
             dispatch({ type: 'openBrief', session });
             home();
           }} />
         : <cloud.Account auth={cloud.auth} user={user} page={accountPage} googleEnabled={cloud.googleEnabled}
+            onDemo={!user && !busy && !writing ? startDemo : undefined}
             onDeleteData={account => cloud.deleteLibrary(cloud.db, account)} onExit={home} />
       : !state.session ? (
         <main className="entry page-inner">
@@ -211,7 +234,10 @@ export function App() {
             <span className="intro-kicker">Clarity before commitment</span>
             <h1>From client request to <em>clear project brief.</em></h1>
             <p>Check the client’s words, resolve open questions and download a brief in English, Hindi or Hinglish.</p>
-            {!user && <a href="#request-text" className="guest-link">Continue as guest <span aria-hidden="true">↓</span></a>}
+            {!reader && <div className="entry-links">
+              <a href="#request-text" className="guest-link">Continue as guest <span aria-hidden="true">↓</span></a>
+              <a href="#/login" className="guest-link">Try demo account <span aria-hidden="true">→</span></a>
+            </div>}
           </div>
           <form className="panel entry-form" onSubmit={analyze} aria-busy={busy}>
             <div className="entry-label">
@@ -250,7 +276,7 @@ export function App() {
             </div>
             {busy && <p className="loading-note" role="status">Keeping your request safe while the analysis runs. A free demo service may take a minute to wake.</p>}
             <p className="example-note">The example is fictional and uses the same live AI analysis.</p>
-            <p id="request-privacy" className="privacy">Analysis sends your request to Groq. Remove sensitive information first. Only an explicit save stores your review in Firebase. PDF export runs on your device.</p>
+            <p id="request-privacy" className="privacy">Analysis sends your request to Groq. Remove sensitive information first. {!demo && 'Only an explicit save stores your review in Firebase. '}PDF export runs on your device.</p>
           </form>
           <section className="entry-features" aria-label="How BriefReady helps">
             <article><span>01</span><h2>Evidence Map</h2><p>Trace proposed requirements back to the exact words.</p></article>

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Firestore } from 'firebase/firestore';
-import type { User } from 'firebase/auth';
 import type { Session } from './workspace.ts';
 import { BriefError, changeBrief, deletionPending, listBriefs, openBrief } from './savedBriefs.ts';
-import type { Page, Saved } from './savedBriefs.ts';
+import type { Page, Reader, Saved } from './savedBriefs.ts';
 
 type Props = {
-  db: Firestore; user: User; session: Session | null; saved: Saved | null;
+  db: Firestore; user: Reader; session: Session | null; saved: Saved | null;
   onSaved: (saved: Saved | null) => void;
   onOpen: (session: Session, saved: Saved) => void;
   onNew: () => void;
@@ -101,7 +100,7 @@ export function Library({ db, user, session, saved, onSaved, onOpen, onNew, savi
   }
 
   return <main className="library page-inner">
-    <span className="intro-kicker">Private workspace</span>
+    <span className="intro-kicker">{user instanceof Map ? 'Temporary workspace' : 'Private workspace'}</span>
     <div className="panel-heading">
       <h1 ref={heading} tabIndex={-1}>{saving ? 'Save your brief' : 'My Briefs'}</h1>
       {!saving && <button className="button primary" onClick={onNew}>New brief</button>}
@@ -109,7 +108,8 @@ export function Library({ db, user, session, saved, onSaved, onOpen, onNew, savi
     {deleting ? <section className="panel"><h2>Account deletion is incomplete</h2>
       <p>Saving is locked. Confirm your identity in Account to finish removing your briefs and account.</p>
       <a href="#/account">Resume account deletion</a></section> : saving ? <section className="panel">
-      <p>This saves your source messages, review decisions, edits and questions in your private Firebase workspace for <strong>{user.email}</strong>. PDF files stay on this device.</p>
+      {user instanceof Map ? <p>Save up to ten briefs in this tab. Download a PDF to keep a copy after the demo.</p>
+        : <p>This saves your source messages, review decisions, edits and questions in your private Firebase workspace for <strong>{user.email}</strong>. PDF files stay on this device.</p>}
       {!session || blocked ? <p role="alert">{!session ? 'Start a review first.' : 'Finish your edit or analyze or clear your reply before saving.'}</p>
         : <form onSubmit={e => {e.preventDefault(); save(saved);}}>
           <label>Brief title<input required maxLength={120} value={title} onChange={e => setTitle(e.target.value)}

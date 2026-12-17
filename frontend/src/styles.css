@@ -380,6 +380,10 @@ select { padding: 8px 12px; min-height: 40px; }
 .site-nav > :not(.button):hover { text-decoration: underline; color: var(--brand); }
 .entry-intro h1 em { color: var(--brand); font-weight: 450; }
 .guest-link { display: inline-flex; align-items: center; min-height: 42px; gap: 10px; font-size: .92rem; font-weight: 650; margin-top: 10px; }
+.entry-links { display: flex; flex-wrap: wrap; gap: 0 22px; justify-content: center; }
+.demo-banner { background: var(--surface-soft); font-size: .875rem; text-align: center; padding: 10px 16px; border-bottom: 1px solid var(--border); }
+.demo-banner strong { color: var(--brand); }
+@media (min-width: 1000px), (max-width: 650px) { .entry-links { justify-content: start; } }
 .entry-form { border-top: 4px solid var(--brand); }
 .entry-form textarea:focus { background: white; }
 .entry-form .language-choice select { flex-basis: 11rem; }

@@ -17,11 +17,15 @@ type AccountProps = {
   user: User | null;
   page: Page;
   googleEnabled: boolean;
+  onDemo?: () => void;
   onDeleteData: (user: User) => Promise<void>;
   onExit: () => void;
 };
 
 const resetNotice = 'If an account matches that email, you’ll receive a password reset link.';
+// Public demo labels only. Never pass these to a Firebase operation.
+const demoEmail = 'judge@briefready.example';
+const demoPassword = 'TryBriefReady';
 
 function continueAt(page: 'login' | 'verify') {
   // Other hosts use Firebase's hosted completion page without a redirect.
@@ -79,7 +83,7 @@ export function Account(props: AccountProps) {
   return <AccountScreen key={`${props.page}/${session ?? ''}`} {...props} delivery={delivery} setDelivery={setDelivery} />;
 }
 
-function AccountScreen({ auth, user, page, googleEnabled, onDeleteData, onExit, delivery, setDelivery }:
+function AccountScreen({ auth, user, page, googleEnabled, onDemo, onDeleteData, onExit, delivery, setDelivery }:
 AccountProps & { delivery: Delivery | null; setDelivery: (delivery: Delivery) => void }) {
   const [busy, setBusy] = useState<Action | null>(null);
   const [error, setError] = useState('');
@@ -139,6 +143,12 @@ AccountProps & { delivery: Delivery | null; setDelivery: (delivery: Delivery) =>
     const form = event.currentTarget;
     const fields = new FormData(form);
     const email = String(fields.get('email')).trim();
+    if (email.toLowerCase() === demoEmail) {
+      if (page !== 'login' || !onDemo) setError('Use the demo option on the login page when signed out.');
+      else if (fields.get('password') !== demoPassword) setError('Check the demo password or choose Log in as demo.');
+      else onDemo();
+      return;
+    }
     if (page === 'recover') {
       void run('email', 'We couldn’t request a reset link. Try again.', () => sendReset(email));
       return;
@@ -264,6 +274,17 @@ AccountProps & { delivery: Delivery | null; setDelivery: (delivery: Delivery) =>
       </div>
       <section className="panel account-panel" aria-label={title}>
         {authForm && <>
+          {page === 'login' && onDemo && <div className="demo-login">
+            <div className="panel-heading">
+              <h2>Demo account</h2>
+              <button type="button" className="button secondary small" disabled={busy !== null} onClick={onDemo}>Log in as demo</button>
+            </div>
+            <dl>
+              <dt>Email</dt><dd>{demoEmail}</dd>
+              <dt>Password</dt><dd>{demoPassword}</dd>
+            </dl>
+            <p>Try live analysis and PDF export. Demo saves clear on refresh or exit.</p>
+          </div>}
           {page !== 'recover' && googleEnabled && <>
             <button type="button" className="button secondary account-wide" disabled={busy !== null} onClick={googleSignIn}>
               {busy === 'google' ? 'Connecting…' : 'Continue with Google'}

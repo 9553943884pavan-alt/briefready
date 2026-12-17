@@ -5,6 +5,13 @@
 }
 
 .account-intro { margin-bottom: 24px; text-align: center; }
+.demo-login { background: var(--surface-soft); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 20px; }
+.demo-login .panel-heading { flex-wrap: wrap; gap: 8px; margin: 0; }
+.demo-login h2 { color: var(--brand); font-size: 1rem; }
+.demo-login dl { margin: 12px 0 8px; display: grid; grid-template-columns: auto minmax(0,1fr); gap: 4px 12px; font-size: .875rem; }
+.demo-login dd { margin: 0; font-weight: 600; user-select: all; overflow-wrap: anywhere; }
+.demo-login dt, .demo-login p { color: var(--muted); }
+.demo-login p { font-size: .8125rem; line-height: 1.5; }
 .account-intro h1 { font-size: clamp(2.25rem, 6.75vw, 3.35rem); letter-spacing: -.045em; }
 .account-intro h1:focus { outline: none; }
 .account-intro p { margin: 10px auto 0; max-width: 36ch; color: var(--muted); }

@@ -6,7 +6,9 @@
 
 **Team_Sharingan** · Thunuguntla Venkata Pavan Kumar · Solo participant, TryHackingMe. Earlier reports and screenshots describe their respective rounds.
 
-## Try it as a guest
+## Try BriefReady
+
+For a temporary library, open [Log in](https://briefready-39ui.onrender.com/#/login) and select **Log in as demo** or use the public demo details displayed there. Each visit starts a separate in-memory workspace with up to ten saves. Reloading or exiting clears the demo. Download a PDF first to keep a copy. Demo access never signs in to Firebase. Use a verified personal account to test persistent cloud storage.
 
 The first visit may take a minute while Render wakes up. Reload if the host shows a temporary error. Use synthetic or redacted text. The application sends your request to Groq for analysis.
 
@@ -75,7 +77,7 @@ npm run build
 npm audit
 ```
 
-The release candidate passed 143 Python and 48 frontend tests. A separate Firestore rules test ran with emulators. These checks cover selected cases and do not establish model accuracy. A live synthetic mixed-language test surfaced a page name mistaken for a change in total. The release adds page-list checks and holds back a mislinked ordinal answer for review.
+The release candidate passed 143 Python and 49 frontend tests. A separate Firestore rules test ran with emulators. These checks cover selected cases and do not establish model accuracy. A live synthetic mixed-language test surfaced a page name mistaken for a change in total. The release adds page-list checks and holds back a mislinked ordinal answer for review.
 
 Shared process limits are two simultaneous calls, eight attempts per minute and 80 per rolling day. Restart resets counters. Groq may throttle earlier or return an invalid response. Keep the request and retry after the indicated wait. The health endpoint only tests liveness. PDF limits include 12 A4 pages and 32,000 UTF-16 units. Unsupported scripts or missing fonts can prevent export. Text copy remains available.
 

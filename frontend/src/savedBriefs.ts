@@ -10,6 +10,9 @@ import { restoreSession, serializeSession } from './snapshot.ts';
 export type Saved = { id: string; title: string; revision: number };
 export type Page = { rows: (Saved & { updated: Date | null })[]; next?: QueryDocumentSnapshot };
 export class BriefError extends Error {}
+// Each demo login gets a fresh in-memory library, never a Firebase identity.
+export type DemoBriefs = Map<string, Saved & { updated: Date; snapshotJson: string }>;
+export type Reader = User | DemoBriefs;
 
 function folder(db: Firestore, user: User) {
   if (!user.emailVerified) throw new BriefError('Verify your email before accessing saved briefs.');
@@ -26,7 +29,8 @@ function metadata(record: DocumentSnapshot) {
   return { id: record.id, title: data.title, revision: Number(data.saveRevision), updated: data.updatedAt.toDate() };
 }
 
-export async function listBriefs(db: Firestore, user: User, after?: QueryDocumentSnapshot): Promise<Page> {
+export async function listBriefs(db: Firestore, user: Reader, after?: QueryDocumentSnapshot): Promise<Page> {
+  if (user instanceof Map) return { rows: [...user.values()].reverse() };
   const page = await getDocsFromServer(query(folder(db, user), orderBy('updatedAt', 'desc'),
     ...(after ? [startAfter(after)] : []), limit(10)));
   const rows = page.docs.map(record => {
@@ -38,11 +42,17 @@ export async function listBriefs(db: Firestore, user: User, after?: QueryDocumen
   return { rows, next: page.size === 10 ? page.docs.at(-1) : undefined };
 }
 
-export async function deletionPending(db: Firestore, user: User) {
+export async function deletionPending(db: Firestore, user: Reader) {
+  if (user instanceof Map) return false;
   return (await getDocFromServer(doc(db, 'users', user.uid))).exists();
 }
 
-export async function openBrief(db: Firestore, user: User, id: string) {
+export async function openBrief(db: Firestore, user: Reader, id: string) {
+  if (user instanceof Map) {
+    const record = user.get(id);
+    if (!record) throw new BriefError('This demo brief is no longer available.');
+    return { session: restoreSession(record.snapshotJson), saved: record };
+  }
   const record = await getDocFromServer(doc(folder(db, user), id));
   const saved = metadata(record);
   try {
@@ -56,10 +66,11 @@ type Change = { action: 'save'; previous: Saved | null; title: string; session: 
   | { action: 'rename'; previous: Saved; title: string }
   | { action: 'delete'; previous: Saved };
 
-export async function changeBrief(db: Firestore, user: User, change: Change): Promise<Saved | null> {
-  const target = folder(db, user);
+export async function changeBrief(db: Firestore, user: Reader, change: Change): Promise<Saved | null> {
   const { previous } = change;
-  const ref = previous ? doc(target, previous.id) : doc(target);
+  const title = change.action === 'delete' ? '' : change.title.trim();
+  if (change.action !== 'delete' && (!title || title.length > 120)) throw new BriefError('Use a title of 1 to 120 characters.');
+  const revision = (previous?.revision ?? 0) + 1;
   let snapshotJson: string | undefined;
   if (change.action === 'save') {
     try {
@@ -68,6 +79,23 @@ export async function changeBrief(db: Firestore, user: User, change: Change): Pr
       throw new BriefError('This review could not be validated or exceeds 256 KiB. Keep a copy or download the PDF.');
     }
   }
+  if (user instanceof Map) {
+    const id = previous?.id ?? crypto.randomUUID();
+    const stored = user.get(id);
+    if (stored?.revision !== previous?.revision) throw new BriefError('Reopen the current demo brief first.');
+    if (!previous && user.size >= 10) throw new BriefError('The demo holds ten briefs. Delete one to save another.');
+    if (change.action === 'delete') {
+      user.delete(id);
+      return null;
+    }
+    const snapshot = snapshotJson ?? stored?.snapshotJson;
+    if (!snapshot) throw new BriefError('This demo brief is no longer available.');
+    user.delete(id);
+    user.set(id, { id, title, revision, updated: new Date(), snapshotJson: snapshot });
+    return { id, title, revision };
+  }
+  const target = folder(db, user);
+  const ref = previous ? doc(target, previous.id) : doc(target);
   return runTransaction(db, async tx => {
     const record = await tx.get(ref);
     if (previous ? record.get('saveRevision') !== previous.revision : record.exists()) {
@@ -77,9 +105,6 @@ export async function changeBrief(db: Firestore, user: User, change: Change): Pr
       tx.delete(ref);
       return null;
     }
-    const title = change.title.trim();
-    if (!title || title.length > 120) throw new BriefError('Use a title of 1 to 120 characters.');
-    const revision = (previous?.revision ?? 0) + 1;
     const fields = { title, saveRevision: revision, updatedAt: serverTimestamp() };
     if (previous) tx.update(ref, snapshotJson ? { ...fields, snapshotJson } : fields);
     else tx.set(ref, { ...fields, snapshotJson, schemaVersion: 2, createdAt: serverTimestamp() });
