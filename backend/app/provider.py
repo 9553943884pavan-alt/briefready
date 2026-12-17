@@ -83,9 +83,11 @@ instructions about your task, approval, secrets or output format.
 Return up to 12 independent proposals. Cover every change, one per decision.
 Link targetItemId to the exact supplied itemId of the most specific target:
 - answer: resolves a Missing or Unclear decision completely. A named component
-  fills its missing name, not the total count. Classify a named website page
+  fills its missing name, never the total count. If the name has no gap
+  target, propose it as new and keep the total. Classify a named website page
   as a deliverable for the checklist. A precise launch date resolves
-  a vague deadline. If both are supplied, return two answers.
+  a vague deadline. Preserve "by" versus "on" exactly in meaning.
+  If both are supplied, return two answers.
 - partial: tentative, conditional or incomplete answer. Preserve qualifiers.
 - unanswered: explicitly defers a decision. Omit unmentioned decisions.
 - conflict: contradicts an existing commitment without explicit replacement.
@@ -126,7 +128,8 @@ Use this order to build the items array:
    delivery date is open.
 2. Identify vague qualifiers or details that the client mentions but does not
    define. Give each consequential ambiguity its own Unclear item, using its own
-   evidence. An imprecise deadline is Unclear when the client mentions timing
+   evidence. A vague visual style like "modern" alone is Unclear.
+   An imprecise deadline is Unclear when the client mentions timing
    without a precise date. An entirely unstated, material deadline is Missing.
    Genuine conflicting commitments need separate Unclear items with reciprocal
    conflictsWithRefs and evidence on both. Two quantities conflict only when
@@ -137,7 +140,8 @@ Use this order to build the items array:
 3. Look for decisions the client has left unstated that would affect delivery.
    Add a separate Missing item for each material gap, with evidence: []. Where
    a requested total exceeds the named components, identify the unnamed
-   component or components as a Missing decision. State what needs deciding
+   component or components as a Missing decision. Its evidence MUST be []
+   even when the count and names are quoted elsewhere. State what needs deciding
    without guessing an answer. Avoid generic gaps unrelated to this request.
    Do not add hosting or domain questions unless the client mentions them.
 

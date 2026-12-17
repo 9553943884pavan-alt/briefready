@@ -407,6 +407,24 @@ def test_distinct_deliverables_with_different_page_counts_do_not_auto_conflict(
             False,
         ),
         ("Build a site with Overview and Jobs.", [], ["Overview", "Jobs"], False),
+        (
+            "हमें तीन पेज की वेबसाइट चाहिए। Home और Contact रखें। जल्दी लॉन्च करें।",
+            ["तीन पेज की वेबसाइट"],
+            ["Home", "Contact"],
+            True,
+        ),
+        (
+            "Teen pages ki website chahiye. Home aur Contact rakho.",
+            ["Teen pages"],
+            ["Home", "Contact"],
+            True,
+        ),
+        (
+            "तीन पेज की वेबसाइट चाहिए। Home और Contact रखें। तीसरा पेज About है।",
+            ["तीन पेज"],
+            ["Home", "Contact"],
+            False,
+        ),
     ],
 )
 def test_incomplete_page_list_requires_one_total_and_exactly_supported_names(
@@ -1378,6 +1396,8 @@ def test_reply_proposes_two_answers_in_one_call_without_review_fields(
         ("Thanks!", None, "unrelated", "unrelated"),
         ("Add a shop.", None, "new", "new"),
         ("Five pages.", "i1", "answer", "conflict"),
+        ("तीसरा पेज About रखो।", "i1", "answer", "partial"),
+        ("The third page is About.", "i1", "conflict", "partial"),
         ("Correction, five pages instead of three.", "i1", "correction", "correction"),
         ("Five pages.", "i1", "conflict", "conflict"),
     ],

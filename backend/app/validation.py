@@ -47,7 +47,7 @@ from .schemas import (
 
 MAX_QUESTIONS = 5
 HINDI_SITE_REQUEST = re.compile(
-    rf"^(?P<total>{COUNT_TOKEN})[ -]+(?:पेज|pages?) (?:की|ki) (?:वेबसाइट|website) (?:चाहिए|chahiye)(?=[:।.!]|$)",
+    rf"^(?:हमें |hamein )?(?P<total>{COUNT_TOKEN})[ -]+(?:पेज|pages?) (?:की|ki) (?:वेबसाइट|website) (?:चाहिए|chahiye)(?=[:।.!]|$)",
     re.IGNORECASE,
 )
 PAGE_LIST_INTRO = re.compile(
@@ -58,11 +58,11 @@ PAGE_LIST_INTRO = re.compile(
     re.IGNORECASE,
 )
 PAGE_NAME_SEPARATOR = re.compile(
-    r",[ \t]*(?:and[ \t]+)?|[ \t]+(?:and|&)[ \t]+", re.IGNORECASE
+    r",[ \t]*(?:and[ \t]+)?|[ \t]+(?:and|&|और|aur)[ \t]+", re.IGNORECASE
 )
 PAGE_WORD = re.compile(r"\b(?:(?:web)?pages?|पेज)\b", re.IGNORECASE)
 PAGE_NAME_SUFFIX = re.compile(r"[ \t]+pages?$", re.IGNORECASE)
-PAGE_OR_SITE = re.compile(r"\b(?:pages?|(?:web)?sites?)\b", re.IGNORECASE)
+PAGE_OR_SITE = re.compile(r"\b(?:pages?|(?:web)?sites?|पेज|वेबसाइट)\b", re.IGNORECASE)
 OPEN_PAGE_CUE = re.compile(
     r"\b(?:which|what|name[ds]?|naming|identit(?:y|ies)|list|remain\w*|other|additional|"
     r"missing|unnamed|unspecified|another|last|final|titles?|first|second|third|fourth|fifth|sixth|seventh|"
@@ -166,7 +166,14 @@ def check_reply_target(
     if candidate.relation in {"partial", "unanswered"}:
         return
 
-    if uncertain:
+    # Naming a page cannot replace a stated total. Leave a mislinked answer open.
+    if uncertain or (
+        target.status == "Confirmed"
+        and page_counts(target.description)
+        and PAGE_WORD.search(context)
+        and OPEN_PAGE_CUE.search(context)
+        and not page_counts(context)
+    ):
         candidate.relation = "partial"
     elif (candidate.relation == "answer" and target.status == "Confirmed") or (
         candidate.relation == "correction"
@@ -304,7 +311,7 @@ def add_incomplete_page_list_gap(
     source: str, items: list[Item], questions: list[Question], language: OutputLanguage
 ) -> None:
     totals = list(PAGE_COUNT.finditer(source))
-    intro = PAGE_LIST_INTRO.search(source)
+    intro = PAGE_LIST_INTRO.search(source) or HINDI_SITE_REQUEST.match(source)
     if (
         len(totals) != 1
         or intro is None
@@ -314,8 +321,15 @@ def add_incomplete_page_list_gap(
     total_match = totals[0]
     total = count_value(total_match.group(1))
     left = CLAUSE_BOUNDARY.split(source[: intro.start()])[-1]
-    enumeration = CLAUSE_BOUNDARY.split(source[intro.end() :], maxsplit=1)[0]
-    end = intro.end() + len(enumeration)
+    start = intro.end()
+    if intro.re is HINDI_SITE_REQUEST:
+        start += 1  # Skip the sentence separator before the list.
+    enumeration = CLAUSE_BOUNDARY.split(source[start:], maxsplit=1)[0]
+    end = start + len(enumeration)
+    if intro.re is HINDI_SITE_REQUEST:
+        enumeration = re.sub(
+            r"\s+(?:रखें|रखो|rakho)\s*$", "", enumeration, flags=re.IGNORECASE
+        )
     clause = left + intro.group() + enumeration
     if (
         CONDITION.search(clause)
@@ -349,7 +363,7 @@ def add_incomplete_page_list_gap(
         or len({name.casefold() for name in names}) != len(names)
     ):
         return
-    if not all_names_have_page_records(source, intro.end(), end, names, items):
+    if not all_names_have_page_records(source, start, end, names, items):
         return
     # A question can mention pages for a different decision, such as visual style.
     # Only an actual unresolved page-identity record suppresses this gap.

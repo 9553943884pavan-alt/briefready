@@ -191,7 +191,7 @@ AccountProps & { delivery: Delivery | null; setDelivery: (delivery: Delivery) =>
     void run('check', 'We couldn’t check verification. Try again.', async () => {
       await reload(user);
       if (!user.emailVerified) {
-        setNotice('Your email is still unverified. Open the verification link and check again.');
+        setNotice('Your email is still unverified. Finish verification on the page linked in your email, then check again.');
         return;
       }
       await user.getIdToken(true);
@@ -294,7 +294,7 @@ AccountProps & { delivery: Delivery | null; setDelivery: (delivery: Delivery) =>
           <a className="button primary account-wide" href="#/briefs">Open My Briefs</a>
         ) : (
           <div className="account-fields">
-            <p>Open the verification link for <strong className="account-address">{user.email}</strong>, then return here.</p>
+            <p>Open the link sent to <strong className="account-address">{user.email}</strong>. Select <strong>Complete verification</strong> if prompted, then return here and check verification.</p>
             <button className="button primary" type="button" disabled={busy !== null} onClick={checkVerification}>
               {busy === 'check' ? 'Checking…' : 'Check verification'}
             </button>
