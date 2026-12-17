@@ -1,4 +1,4 @@
-import { CATEGORIES, originalMessage } from './analysis.ts';
+import { CATEGORIES, evidenceShape, originalMessage, validEvidence } from './analysis.ts';
 import type { Analysis, AnalysisError, Category, Evidence, Item, OutputLanguage, Question, SourceMessage } from './analysis.ts';
 import { activeItems, emptyReply, isDisputed, reviewReply } from './replies.ts';
 import type { Proposal, ReplyAction, ReplyState } from './replies.ts';
@@ -80,7 +80,8 @@ function createSession(sessionId: string, sourceText: string, analysis: Analysis
 }
 
 export function isConfirmed(session: Session, item: Item): boolean {
-  return item.status === 'Confirmed' && item.reviewState !== 'Evidence error' && item.evidence.length > 0
+  return item.status === 'Confirmed' && item.conflictsWith.length === 0
+    && item.reviewState !== 'Evidence error' && item.evidence.length > 0
     && !session.demoted.has(item.itemId) && !isDisputed(session, item.itemId)
     && activeItems(session).includes(item);
 }
@@ -239,10 +240,13 @@ export function reducer(state: Workspace, action: Action): Workspace {
 
 export function activeQuestions(session: Session): Question[] {
   // A mixed-link question may still mention the excluded decision in its text.
-  const active = new Set(activeItems(session).map(item => item.itemId));
+  const active = new Map(activeItems(session).map(item => [item.itemId, item]));
   const disputed = new Set(session.proposals.filter(p => p.disposition === 'pending' || p.disposition === 'rejected')
     .map(p => 'dispute-' + p.itemId));
-  return session.questions.filter(q => q.itemIds.every(id => active.has(id) && !session.dismissed.has(id))
+  return session.questions.filter(q => q.itemIds.every(id => {
+    const item = active.get(id);
+    return item && !session.dismissed.has(id) && validDraftItem(session, item);
+  })
     && (!q.questionId.startsWith('dispute-') || disputed.has(q.questionId))).slice(0, 5);
 }
 
@@ -252,70 +256,126 @@ export function projectDraft(session: Session) {
   const user: Array<AddedRow & { origin: 'User edited' | 'User added'; original?: Item }> = [];
   const active = new Set(activeItems(session));
   for (const item of session.analysis?.items ?? []) {
-    const unchanged = isConfirmed(session, item) && session.inspected.has(item.itemId)
+    const confirmed = isConfirmed(session, item);
+    const unchanged = confirmed && session.inspected.has(item.itemId)
       && session.accepted.has(item.itemId) && !session.editedBySourceId.has(item.itemId);
     const edit = session.editedBySourceId.get(item.itemId);
-    if (active.has(item) && !session.dismissed.has(item.itemId) && item.reviewState !== 'Evidence error' && !unchanged
-      && (!edit || item.status !== 'Confirmed' || isDisputed(session, item.itemId))) open.push(item);
     if (edit) user.push({ id: item.itemId, category: item.category, text: edit, origin: 'User edited', original: item });
-    else if (unchanged) source.push(item);
+    if (!active.has(item) || session.dismissed.has(item.itemId) || !validDraftItem(session, item)) continue;
+    if (unchanged) source.push(item);
+    else if (!edit || item.status !== 'Confirmed' || isDisputed(session, item.itemId)) open.push(item);
   }
   for (const row of session.added) user.push({ ...row, origin: 'User added' });
   const pending = open.filter((item) => isConfirmed(session, item));
-  return { source, open: open.filter((item) => !isConfirmed(session, item)), pending, user };
+  const decisions = open.filter((item) => !isConfirmed(session, item));
+  const byId = new Map(session.analysis?.items.map(item => [item.itemId, item]));
+  const unresolved = decisions.flatMap(item => {
+    const disputed = isDisputed(session, item.itemId);
+    const label = disputed ? 'Conflict · earlier wording'
+      : item.conflictsWith.some(id => decisions.some(other => other.itemId === id)) ? 'Conflicting wording'
+      : session.demoted.has(item.itemId) ? 'Demoted during review'
+      : item.status === 'Missing' ? 'Missing detail' : 'Unclear detail';
+    const variants = session.proposals.filter(p => p.targetItemId === item.itemId
+      && (p.relation === 'conflict' || p.relation === 'correction')
+      && (p.disposition === 'pending' || p.disposition === 'rejected'));
+    return [{ item, label }, ...variants.flatMap(p => {
+      const candidate = byId.get(p.itemId);
+      return candidate?.evidence[0] && validDraftItem(session, candidate)
+        ? [{ item: candidate, label: `Conflict · proposed from ${messageLabel(candidate.evidence[0].messageId).toLowerCase()}` }] : [];
+    })];
+  });
+  return { source, open: decisions, unresolved, pending, user };
+}
+
+function validDraftItem(session: Session, item: Item) {
+  return item.origin === 'Source' && item.reviewState !== 'Evidence error'
+    && (item.status === 'Missing') === (item.evidence.length === 0)
+    && item.evidence.every(e => {
+      const message = session.messages.find(m => m.messageId === e?.messageId);
+      return message && evidenceShape(e) && validEvidence(message, e);
+    });
 }
 
 const singleLine = (text: string) => text.replace(/[\r\n\v\f\u0085\u2028\u2029]+/g, ' ').trim();
-const placeholder = (item: Item) => item.reviewState === 'Evidence error'
-  ? 'Source evidence could not be verified — To be confirmed'
-  : `${singleLine(item.description)} — To be confirmed`;
-const userLabel = (row: { text: string; origin: string }) => `${singleLine(row.text)} (${row.origin} — client confirmation needed)`;
+const messageLabel = (id: string) => id === 'm0' ? 'Request' : 'Reply ' + id.slice(1);
 const list = (items: string[]) => items.map((text) => `- ${text}`).join('\n');
 
 export function sourceLabel(item: Item) {
-  const id = item.evidence[0].messageId;
-  return 'Source — accepted from ' + (id === 'm0' ? 'request' : 'reply ' + id.slice(1));
+  return 'Source — accepted from ' + messageLabel(item.evidence[0].messageId).toLowerCase();
 }
 
-export function checklistRows(draft: ReturnType<typeof projectDraft>): string[] {
+type HandoffRow = { id: string; text: string; label: string };
+const itemRow = (item: Item, label: string): HandoffRow => ({ id: item.itemId, text: singleLine(item.description), label });
+const acceptedRow = (item: Item) => itemRow(item, sourceLabel(item));
+const pendingRow = (item: Item) => itemRow(item, 'Pending source review');
+const decisionRow = ({ item, label }: { item: Item; label: string }) => itemRow(item, `To be confirmed · ${label}`);
+const userRow = (row: { id: string; text: string; origin: string }): HandoffRow => ({
+  id: row.id, text: singleLine(row.text), label: `${row.origin} — client confirmation needed`,
+});
+const inlineStatus = (row: HandoffRow) => `${row.text} — ${row.label}`;
+const parenthesizedStatus = (row: HandoffRow) => `${row.text} (${row.label})`;
+
+function checklistEntries(draft: ReturnType<typeof projectDraft>) {
   // Website pages can arrive as features even when named as concrete deliverables.
   const deliverable = (item: Item) => item.category === 'deliverable'
     || (item.category === 'feature' && /\bpages?\b|पेज|पृष्ठ/i.test(item.description));
   return [
-    ...draft.source.filter(deliverable).map((item) => `${singleLine(item.description)} (${sourceLabel(item)})`),
-    ...draft.pending.filter(deliverable).map((item) => `${singleLine(item.description)} — Pending source review`),
-    ...draft.open.filter(deliverable).map(placeholder),
-    ...draft.user.filter(row => row.original ? deliverable(row.original) : row.category === 'deliverable').map(userLabel),
+    ...draft.source.filter(deliverable).map(acceptedRow).map(row => ({ id: row.id, text: parenthesizedStatus(row) })),
+    ...draft.pending.filter(deliverable).map(pendingRow).map(row => ({ id: row.id, text: inlineStatus(row) })),
+    ...draft.unresolved.filter(({ item }) => deliverable(item)).map(decisionRow).map(row => ({ id: row.id, text: inlineStatus(row) })),
+    ...draft.user.filter(row => row.original ? deliverable(row.original) : row.category === 'deliverable')
+      .map(userRow).map(row => ({ id: `user-${row.id}`, text: parenthesizedStatus(row) })),
   ];
 }
 
-export function copyDraft(session: Session): string {
+export function checklistRows(draft: ReturnType<typeof projectDraft>): string[] {
+  return checklistEntries(draft).map(row => row.text);
+}
+
+export function handoffDraft(session: Session) {
   const draft = projectDraft(session);
-  const { source, open, pending, user } = draft;
-  const checklist = checklistRows(draft);
+  return {
+    manual: session.analysis ? '' : 'Manual draft — no AI analysis performed.',
+    accepted: draft.source.map(item => ({ ...acceptedRow(item), quotes: item.evidence.map(e => ({
+      label: messageLabel(e.messageId), text: e.quote,
+    })) })),
+    pending: draft.pending.map(pendingRow),
+    open: draft.unresolved.map(decisionRow),
+    user: draft.user.map(userRow),
+    checklist: checklistEntries(draft),
+    exclusions: session.dismissed.size > 0
+      ? `Excluded by reviewer as immaterial or duplicate, not answered by client: ${session.dismissed.size}` : '',
+  };
+}
+
+export function copyDraft(session: Session): string {
+  const { accepted, open, pending, user, checklist, manual, exclusions } = handoffDraft(session);
   // Keep quoted client text separate from interpretation. Escape embedded line breaks in plain text.
-  const quotes = source.flatMap(item => item.evidence.map(e => {
-    const label = e.messageId === 'm0' ? 'Request' : 'Reply ' + e.messageId.slice(1);
-    const literal = JSON.stringify(e.quote).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
-    return label + ' · ' + singleLine(item.description) + ' — ' + literal;
+  const quotes = accepted.flatMap(row => row.quotes.map(quote => {
+    const literal = JSON.stringify(quote.text).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+    return quote.label + ' · ' + row.text + ' — ' + literal;
   }));
   return [
     'Working draft — client confirmation still needed',
-    !session.analysis && 'Manual draft — no AI analysis performed.',
-    ['', 'Accepted source-backed scope', source.length ? list(source.map((item) => singleLine(item.description) + (item.evidence[0].messageId === 'm0' ? '' : ` (${sourceLabel(item)})`))) : 'No source claims have been accepted for this draft.'].join('\n'),
-    ['', 'Pending source review', pending.length ? list(pending.map((item) => `${singleLine(item.description)} — Pending source review`)) : 'No source claims are awaiting review.'].join('\n'),
-    ['', 'To be confirmed', open.length ? list(open.map(placeholder)) : 'No open decisions are listed.'].join('\n'),
-    user.length > 0 && ['', 'User wording', list(user.map(userLabel))].join('\n'),
+    manual,
+    ['', 'Accepted source-backed scope', accepted.length ? list(accepted.map(row => row.quotes[0].label === 'Request' ? row.text : parenthesizedStatus(row))) : 'No source claims have been accepted for this draft.'].join('\n'),
+    ['', 'Pending source review', pending.length ? list(pending.map(inlineStatus)) : 'No source claims are awaiting review.'].join('\n'),
+    ['', 'To be confirmed', open.length ? list(open.map(inlineStatus)) : 'No open decisions are listed.'].join('\n'),
+    user.length > 0 && ['', 'User wording', list(user.map(parenthesizedStatus))].join('\n'),
     quotes.length > 0 && ['', 'Original wording for accepted claims', list(quotes)].join('\n'),
-    ['', 'Deliverables checklist', checklist.length ? list(checklist) : 'No deliverables are listed.'].join('\n'),
-    session.dismissed.size > 0 && `\nExcluded by reviewer as immaterial or duplicate, not answered by client: ${session.dismissed.size}`,
+    ['', 'Deliverables checklist', checklist.length ? list(checklist.map(row => row.text)) : 'No deliverables are listed.'].join('\n'),
+    exclusions && `\n${exclusions}`,
   ].filter(Boolean).join('\n');
 }
 
+export function handoffQuestions(session: Session) {
+  return activeQuestions(session).map(q => ({ id: q.questionId, text: singleLine(q.text), language: q.outputLanguage }))
+    .filter(q => q.text);
+}
+
 export function copyQuestions(session: Session): string {
-  const active = activeQuestions(session).filter(q => q.text.trim());
-  const questions = active.map(q => singleLine(q.text));
-  const language = active[0]?.outputLanguage;
+  const questions = handoffQuestions(session);
+  const language = questions[0]?.language;
   if (!questions.length) return '';
   const [heading, greeting, thanks] = language === 'hi'
     ? ['क्लाइंट के लिए सवाल', 'नमस्ते, कृपया इन सवालों के जवाब दें।', 'धन्यवाद!']
@@ -324,7 +384,7 @@ export function copyQuestions(session: Session): string {
       : ['Draft client questions', 'Hi, could you clarify a few details about the request?', 'Thanks!'];
   return [
     heading, '', greeting, '',
-    ...questions.map((text, index) => `${index + 1}. ${text}`), '', thanks,
+    ...questions.map(({ text }, index) => `${index + 1}. ${text}`), '', thanks,
   ].join('\n');
 }
 

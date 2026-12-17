@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Dispatch, RefObject } from 'react';
 import { CATEGORIES } from './analysis.ts';
 import type { Category, Item, Question } from './analysis.ts';
+import { PdfExport } from './PdfExport.tsx';
 import { ReplyReview } from './ReplyReview.tsx';
 import {
   activeItems, activeQuestions, checklistRows, copyDraft, copyQuestions, impactLabel, isConfirmed,
@@ -277,6 +278,7 @@ function DraftSection({ session, dispatch }: { session: Session; dispatch: Dispa
 }
 
 function Handoff({ session, copy, dispatch }: { session: Session; copy: Workspace['copy']; dispatch: Dispatch<Action> }) {
+  const [pdfOpen, setPdfOpen] = useState(false);
   const draftText = copyDraft(session);
   const questionText = copyQuestions(session);
 
@@ -295,10 +297,19 @@ function Handoff({ session, copy, dispatch }: { session: Session; copy: Workspac
   return <section className="panel review-section handoff" aria-labelledby="handoff">
     <div className="panel-heading"><h2 id="handoff" tabIndex={-1}>Safe handoff</h2></div>
     <p className="subtle">Preview the draft, open decisions and your own wording before copying. Accepted claims include exact client quotes in their original language. Check them for private details before sharing.</p>
-    <button className="button primary" aria-expanded={session.preview} aria-controls="exact-preview" onClick={() => {
-      dispatch({ type: 'preview', show: !session.preview });
-      if (!session.preview) requestAnimationFrame(() => jumpTo('draft-preview-label'));
-    }}>{session.preview ? 'Hide copy preview' : 'Preview copy'}</button>
+    <div className="button-row handoff-actions">
+      <button className="button primary" aria-expanded={session.preview} aria-controls="exact-preview" onClick={() => {
+        dispatch({ type: 'preview', show: !session.preview });
+        if (!session.preview) requestAnimationFrame(() => jumpTo('draft-preview-label'));
+      }}>{session.preview ? 'Hide copy preview' : 'Preview copy'}</button>
+      <button className="button secondary" aria-expanded={pdfOpen} aria-controls="pdf-export" onClick={() => {
+        setPdfOpen(!pdfOpen);
+        if (!pdfOpen) requestAnimationFrame(() => jumpTo('pdf-export-heading'));
+      }}>{pdfOpen ? 'Hide PDF export' : 'Export PDF'}</button>
+    </div>
+    <div id="pdf-export" hidden={!pdfOpen}>
+      {pdfOpen && <PdfExport key={session.sessionId} session={session} />}
+    </div>
     <div id="exact-preview" hidden={!session.preview}>
       {session.preview && <>
         <div className="preview-block">
