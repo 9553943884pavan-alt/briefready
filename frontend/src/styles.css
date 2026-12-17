@@ -132,6 +132,7 @@ select { padding: 8px 12px; min-height: 40px; }
 .draft-list { display: grid; gap: 8px; list-style: none; padding: 0; margin: 8px 0 12px; }
 .draft-list li { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; background: var(--surface-soft); border-radius: 8px; padding: 10px 12px; }
 .draft-list p { margin: 0 0 4px; }
+.draft-list > li > .text-button { flex: none; white-space: nowrap; }
 .draft-list .tag { padding-left: 0; }
 .draft-list details p { margin: 3px 0; }
 .plain-list li + li { margin-top: 4px; }
@@ -294,3 +295,28 @@ select { padding: 8px 12px; min-height: 40px; }
 .workspace-intro h1:focus { outline-color: var(--brand); outline-width: 2px; border-radius: 4px; }
 .questions-section .record > textarea { min-height: 112px; }
 .loading-note { margin-top: 12px; color: var(--brand); font-size: .875rem; font-weight: 600; }
+
+.source-selector { width: 100%; margin-top: 14px; }
+.reply-section { padding-block: 18px; overflow-wrap: anywhere; }
+.reply-section [tabindex='-1']:focus { outline-color: var(--brand); border-radius: 5px; }
+.reply-section > .panel-heading > .button { color: var(--brand); border-color: var(--brand); }
+.reply-section > .notice, .reply-form, .reply-history { margin-top: 16px; }
+.reply-form textarea { margin-top: 6px; }
+#reply-privacy { font-size: .875rem; color: var(--muted); margin-top: 8px; }
+.reply-form .technical ul { max-height: 180px; overflow: auto; }
+.reply-form .button-row { margin-top: 12px; }
+.reply-history { border-top: 1px solid var(--border); padding-top: 12px; }
+.reply-history > summary { font-size: .9375rem; }
+.reply-comparisons { display: grid; gap: 14px; margin-top: 12px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); }
+.comparison { display: flex; flex-direction: column; min-width: 0; }
+.prior-scope { margin-top: 10px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+.prior-scope p, .comparison .subtle, .comparison .impact { font-size: .875rem; }
+.reply-quote { margin-top: 8px; padding: 5px 10px; border-left: 3px solid #96cbbb; border-radius: 0 6px 6px 0; background: #ecf5ef; }
+.reply-quote q { white-space: pre-wrap; font: 1.06rem/1.5 var(--serif); }
+.reply-quote .text-button { font-size: .8125rem; margin-left: 6px; }
+.prior-scope .reply-quote { border-color: var(--border); background: var(--canvas); }
+.comparison-actions { margin-top: auto; padding-top: 14px; }
+.comparison-actions .button-row { margin-top: 6px; }
+@media (max-width: 600px) {
+  .reply-section > .panel-heading > .button { width: 100%; }
+}

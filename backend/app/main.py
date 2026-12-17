@@ -10,12 +10,22 @@ from starlette.responses import Response
 
 from .errors import AnalysisError
 from .provider import extract, groq_lifespan
-from .schemas import AnalysisRequest, AnalysisResponse, ErrorResponse, HealthResponse
-from .validation import validate_analysis
+from .schemas import (
+    AnalysisRequest,
+    AnalysisResponse,
+    ErrorResponse,
+    HealthResponse,
+    ReconcileRequest,
+    ReconcileResponse,
+)
+from .validation import validate_analysis, validate_reply
 
 MAX_BODY_BYTES = 64 * 1024
 MAX_TEXT_CHARACTERS = 8000
 DEFAULT_FRONTEND_ORIGINS = "http://localhost:5173,http://127.0.0.1:5173"
+ERROR_RESPONSES = {
+    status: {"model": ErrorResponse} for status in (400, 413, 422, 429, 502, 503, 504)
+}
 
 app = FastAPI(title="BriefReady API", version="0.1.0", lifespan=groq_lifespan)
 
@@ -62,19 +72,16 @@ async def analysis_error(_request: Request, error: AnalysisError) -> JSONRespons
 
 
 @app.exception_handler(RequestValidationError)
-async def invalid_request(
-    _request: Request, _error: RequestValidationError
-) -> JSONResponse:
-    return error_response(
-        AnalysisError(400, "INVALID_INPUT", "Send a JSON object with requestText.")
-    )
-
-
 @app.exception_handler(400)
-async def invalid_body(_request: Request, _error: HTTPException) -> JSONResponse:
-    return error_response(
-        AnalysisError(400, "INVALID_INPUT", "Send a JSON object with requestText.")
+async def invalid_body(
+    request: Request, _error: HTTPException | RequestValidationError
+) -> JSONResponse:
+    message = (
+        "Check the reply and its project context. Use 1 to 2,000 characters for the reply."
+        if request.url.path == "/reconcile"
+        else "Send a JSON object with requestText."
     )
+    return error_response(AnalysisError(400, "INVALID_INPUT", message))
 
 
 @app.get("/health")
@@ -82,14 +89,7 @@ async def health() -> HealthResponse:
     return HealthResponse()
 
 
-@app.post(
-    "/analyze",
-    max_body_size=MAX_BODY_BYTES,
-    responses={
-        status: {"model": ErrorResponse}
-        for status in (400, 413, 422, 429, 502, 503, 504)
-    },
-)
+@app.post("/analyze", max_body_size=MAX_BODY_BYTES, responses=ERROR_RESPONSES)
 async def analyze(payload: AnalysisRequest, request: Request) -> AnalysisResponse:
     source = payload.requestText
     if not source.strip():
@@ -103,6 +103,28 @@ async def analyze(payload: AnalysisRequest, request: Request) -> AnalysisRespons
             400, "INVALID_INPUT", "The request contains invalid Unicode."
         ) from None
 
+    output, limited = await run_analysis(request, payload)
+    return validate_analysis(source, output, token_limit_reached=limited)
+
+
+@app.post("/reconcile", max_body_size=MAX_BODY_BYTES, responses=ERROR_RESPONSES)
+async def reconcile(payload: ReconcileRequest, request: Request) -> ReconcileResponse:
+    if len({item.itemId for item in payload.targets}) != len(payload.targets):
+        raise AnalysisError(400, "INVALID_INPUT", "A project item was repeated.")
+    size = len(payload.reply.text) + sum(
+        len(item.description) + sum(map(len, item.quotes)) for item in payload.targets
+    )
+    if size > 12_000:
+        raise AnalysisError(
+            422, "TEXT_TOO_LONG", "The reply and context exceed 12,000 characters."
+        )
+    output, limited = await run_analysis(request, payload)
+    return validate_reply(payload, output, token_limit_reached=limited)
+
+
+async def run_analysis(
+    request: Request, payload: AnalysisRequest | ReconcileRequest
+) -> tuple[str, bool]:
     gate = request.app.state.demo_gate
     retry_after = await gate.acquire()
     if retry_after is not None:
@@ -114,11 +136,6 @@ async def analyze(payload: AnalysisRequest, request: Request) -> AnalysisRespons
             retry_after=retry_after,
         )
     try:
-        output, token_limit_reached = await extract(
-            getattr(request.app.state, "groq", None), source
-        )
-        return validate_analysis(
-            source, output, token_limit_reached=token_limit_reached
-        )
+        return await extract(getattr(request.app.state, "groq", None), payload)
     finally:
         await gate.release()

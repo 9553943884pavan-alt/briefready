@@ -1286,3 +1286,233 @@ def test_demo_budget_rejects_before_provider_call(monkeypatch, fake_groq) -> Non
     }
     assert response.headers["Retry-After"] == "11"
     assert requests == []
+
+
+def reply_payload(
+    text: str = "The third page should be About. Launch the website by 22 December 2026.",
+) -> dict:
+    return {
+        "operationId": "51-52",
+        "baseRevision": 4,
+        "reply": {"messageId": "m2", "text": text},
+        "targets": [
+            {
+                "itemId": "i1",
+                "description": "Three-page site",
+                "category": "deliverable",
+                "status": "Confirmed",
+                "quotes": ["three-page"],
+            },
+            {
+                "itemId": "i2",
+                "description": "Launch date",
+                "category": "date",
+                "status": "Unclear",
+                "quotes": ["ASAP"],
+            },
+            {
+                "itemId": "i3",
+                "description": "Name of third page",
+                "category": "deliverable",
+                "status": "Missing",
+                "quotes": [],
+            },
+        ],
+    }
+
+
+def proposal(quote: str, target: str | None = "i3", relation: str = "answer") -> dict:
+    return {
+        "targetItemId": target,
+        "relation": relation,
+        "category": "date" if target == "i2" else "deliverable",
+        "description": quote,
+        "impact": "Review the plan.",
+        "evidence": {"quote": quote, "occurrence": 0},
+    }
+
+
+def test_reply_proposes_two_answers_in_one_call_without_review_fields(
+    fake_groq,
+) -> None:
+    payload = reply_payload()
+    answers = [
+        proposal("The third page should be About."),
+        proposal("Launch the website by 22 December 2026.", "i2"),
+    ]
+    requests = fake_groq(lambda _: completion({"proposals": answers}))
+    response = send_request("POST", "/reconcile", json=payload)
+    assert response.status_code == 200
+    assert len(requests) == 1
+    sent = json.loads(requests[0].content)
+    assert json.loads(sent["messages"][1]["content"]) == {
+        "targets": payload["targets"],
+        "replyText": payload["reply"]["text"],
+    }
+    schema = sent["response_format"]["json_schema"]
+    assert schema["strict"] and "messageId" not in json.dumps(schema)
+    result = response.json()
+    assert result["operationId"] == "51-52"
+    assert result["baseRevision"] == 4
+    assert result["replyMessageId"] == "m2"
+    assert result["analysisStatus"] == "complete"
+    assert len(result["proposals"]) == 2
+    for answer, output in zip(answers, result["proposals"], strict=True):
+        start = payload["reply"]["text"].index(answer["description"])
+        assert output == {
+            **answer,
+            "evidence": {
+                **answer["evidence"],
+                "messageId": "m2",
+                "span": {"start": start, "end": start + len(answer["description"])},
+            },
+        }
+
+
+@pytest.mark.parametrize(
+    ("text", "target", "relation", "expected"),
+    [
+        ("Maybe About, I'll confirm.", "i3", "partial", "partial"),
+        ("No decision on date yet.", "i2", "unanswered", "unanswered"),
+        ("Thanks!", None, "unrelated", "unrelated"),
+        ("Add a shop.", None, "new", "new"),
+        ("Five pages.", "i1", "answer", "conflict"),
+        ("Correction, five pages instead of three.", "i1", "correction", "correction"),
+        ("Five pages.", "i1", "conflict", "conflict"),
+    ],
+)
+def test_reply_relations(fake_groq, text, target, relation, expected) -> None:
+    fake_groq(lambda _: completion({"proposals": [proposal(text, target, relation)]}))
+    result = send_request("POST", "/reconcile", json=reply_payload(text)).json()
+    assert result["proposals"][0]["relation"] == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "target", "relation", "expected"),
+    [
+        ("Maybe About, I'll confirm.", "About", "i3", "answer", "partial"),
+        ("Not About, please.", "About", "i3", "answer", "partial"),
+        ("Five pages.", "Five pages", "i1", "correction", "conflict"),
+        (
+            "Use Pricing instead.",
+            "Use Pricing instead",
+            "i3",
+            "correction",
+            "correction",
+        ),
+        (
+            "Correction, five pages if approved.",
+            "five pages",
+            "i1",
+            "correction",
+            "partial",
+        ),
+        (
+            "Maybe About. Launch on Friday.",
+            "Launch on Friday",
+            "i2",
+            "answer",
+            "answer",
+        ),
+    ],
+)
+def test_reply_checks_context_around_short_quotes(
+    fake_groq, text, quote, target, relation, expected
+) -> None:
+    fake_groq(lambda _: completion({"proposals": [proposal(quote, target, relation)]}))
+    result = send_request("POST", "/reconcile", json=reply_payload(text)).json()
+    assert result["proposals"][0]["relation"] == expected
+
+
+def test_reply_derives_unique_position_but_never_guesses_a_repeated_match(
+    fake_groq,
+) -> None:
+    unique = {**proposal("About"), "evidence": {"quote": "About", "occurrence": 1}}
+    repeated = {**proposal("page"), "evidence": {"quote": "page", "occurrence": 2}}
+    fake_groq(lambda _: completion({"proposals": [unique, repeated]}))
+    response = send_request("POST", "/reconcile", json=reply_payload("page page About"))
+    assert response.status_code == 200
+    result = response.json()
+    assert result["analysisStatus"] == "partial"
+    assert len(result["proposals"]) == 1
+    assert result["proposals"][0]["evidence"] == {
+        "quote": "About",
+        "occurrence": 0,
+        "span": {"start": 10, "end": 15},
+        "messageId": "m2",
+    }
+
+
+def test_reply_rejects_bad_siblings_and_duplicates_but_keeps_overlapping_match(
+    fake_groq,
+) -> None:
+    valid = {**proposal("aa"), "evidence": {"quote": "aa", "occurrence": 1}}
+    invalid = [
+        proposal("aa", "i999"),
+        proposal("aa", None),
+        proposal("aa", "i3", "new"),
+        proposal("ASAP"),
+        {**valid, "reviewState": "Accepted"},
+        {**valid, "evidence": {**valid["evidence"], "messageId": "m0"}},
+    ]
+    fake_groq(lambda _: completion({"proposals": [*invalid, valid, valid]}))
+    result = send_request(
+        "POST", "/reconcile", json=reply_payload("🖌e\u0301\r\naaa")
+    ).json()
+    assert result["analysisStatus"] == "partial"
+    assert result["validationWarnings"]
+    assert len(result["proposals"]) == 1
+    assert result["proposals"][0]["evidence"]["span"] == {"start": 6, "end": 8}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "{",
+        {"proposals": [proposal("invented")]},
+        {"proposals": [], "baseRevision": 100},
+    ],
+)
+def test_reply_rejects_unusable_output(fake_groq, body) -> None:
+    requests = fake_groq(lambda _: completion(body))
+    response = send_request("POST", "/reconcile", json=reply_payload())
+    assert response.status_code == 502
+    assert len(requests) == 1
+
+
+def test_reply_rejects_invalid_context_before_inference(fake_groq) -> None:
+    requests = fake_groq(lambda _: completion({"proposals": []}))
+    payload = reply_payload()
+    for invalid in [
+        {"reply": {"messageId": "m0", "text": "About"}},
+        {"reply": {"messageId": "m9", "text": "About"}},
+        {"targets": payload["targets"] * 2},
+        {"targets": [{**payload["targets"][0], "accepted": True}]},
+        {"reply": {"messageId": "m1", "text": " "}},
+        {"reply": {"messageId": "m1", "text": "a" * 2001}},
+    ]:
+        response = send_request("POST", "/reconcile", json={**payload, **invalid})
+        assert response.status_code == 400
+        assert "About" not in response.text
+    payload["targets"][0]["quotes"] = ["a" * 6000, "b" * 6000]
+    assert send_request("POST", "/reconcile", json=payload).status_code == 422
+    assert requests == []
+
+
+@pytest.mark.parametrize("status", [429, 504])
+def test_reply_provider_failures_are_safe_and_never_retried(fake_groq, status) -> None:
+    requests = fake_groq(
+        lambda _: httpx.Response(
+            status,
+            json={"error": {"message": SECRET_PROVIDER_DETAIL}},
+            headers={"retry-after": "12"},
+        )
+    )
+    response = send_request("POST", "/reconcile", json=reply_payload())
+    assert response.status_code == status
+    assert len(requests) == 1
+    assert response.json()["error"]["retryable"]
+    assert SECRET_PROVIDER_DETAIL not in response.text
+    assert "About" not in response.text
+    if status == 429:
+        assert response.headers["Retry-After"] == "12"

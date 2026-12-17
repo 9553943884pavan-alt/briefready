@@ -8,6 +8,7 @@ from .errors import InvalidStructuredResponse
 from .page_scope import (
     CLAUSE_BOUNDARY,
     CONDITION,
+    CORRECTION,
     COUNT_TOKEN,
     NEGATION,
     PAGE_COUNT,
@@ -29,9 +30,16 @@ from .schemas import (
     ModelEnvelopeCandidate,
     ModelEvidence,
     ModelItemCandidate,
+    ModelProposal,
     ModelQuestion,
+    ModelReplyCandidate,
+    Proposal,
     Question,
+    ReconcileRequest,
+    ReconcileResponse,
+    ReplyEvidence,
     Span,
+    Target,
     View,
     ViewRow,
 )
@@ -81,10 +89,13 @@ EVENT_DEADLINE_DECISION = re.compile(
 GENERAL_DEADLINE = re.compile(
     r"^(?:when (?:is it due|do you need it)|what is (?:the )?(?:due date|deadline))$"
 )
+REPLACEMENT = re.compile(
+    r"\b(?:instead|replace|change|revise|move|switch|supersede|disregard|rather than)\b",
+    re.IGNORECASE,
+)
 
 
-def locate_evidence(source: str, raw_evidence: object) -> Evidence:
-    evidence = ModelEvidence.model_validate(raw_evidence)
+def evidence_span(source: str, evidence: ModelEvidence) -> Span:
     start = -1
     for _ in range(evidence.occurrence + 1):
         # Advancing one code point preserves overlapping literal matches.
@@ -94,11 +105,93 @@ def locate_evidence(source: str, raw_evidence: object) -> Evidence:
     end = start + len(evidence.quote)
     if source[start:end] != evidence.quote:
         raise ValueError("Evidence does not match its source slice")
+    return Span(start=start, end=end)
+
+
+def locate_evidence(source: str, raw_evidence: object) -> Evidence:
+    evidence = ModelEvidence.model_validate(raw_evidence)
     return Evidence(
         messageId="m0",
         quote=evidence.quote,
         occurrence=evidence.occurrence,
-        span=Span(start=start, end=end),
+        span=evidence_span(source, evidence),
+    )
+
+
+def check_reply_target(
+    candidate: ModelProposal, targets: dict[str, Target], source: str, span: Span
+) -> None:
+    if candidate.relation in {"new", "unrelated"}:
+        if candidate.targetItemId is not None:
+            raise ValueError("Unexpected target")
+        return
+    target = targets.get(candidate.targetItemId or "")
+    if target is None:
+        raise ValueError("Unknown target")
+    if candidate.relation in {"partial", "unanswered"}:
+        return
+
+    context = qualifier_context(source, span.start, span.end, scope_negation=True)
+    if CONDITION.search(context) or (
+        NEGATION.search(context) and not NEGATION.search(candidate.evidence.quote)
+    ):
+        candidate.relation = "partial"
+    elif (candidate.relation == "answer" and target.status == "Confirmed") or (
+        candidate.relation == "correction"
+        and not (CORRECTION.match(context.strip()) or REPLACEMENT.search(context))
+    ):
+        candidate.relation = "conflict"
+
+
+def validate_reply(
+    payload: ReconcileRequest, output: str, *, token_limit_reached: bool
+) -> ReconcileResponse:
+    try:
+        result = ModelReplyCandidate.model_validate_json(output)
+    except ValidationError:
+        raise InvalidStructuredResponse() from None
+
+    targets = {target.itemId: target for target in payload.targets}
+    proposals: list[Proposal] = []
+    warnings: list[str] = []
+    if token_limit_reached:
+        warnings.append(
+            "The analysis reached its output limit. Check for omitted changes."
+        )
+    for index, raw in enumerate(result.proposals, start=1):
+        try:
+            candidate = ModelProposal.model_validate(raw)
+            # A unique literal has only one possible position. Count overlaps too.
+            quote = candidate.evidence.quote
+            if payload.reply.text.find(quote) == payload.reply.text.rfind(quote) >= 0:
+                candidate.evidence.occurrence = 0
+            span = evidence_span(payload.reply.text, candidate.evidence)
+            check_reply_target(candidate, targets, payload.reply.text, span)
+            proposal = Proposal(
+                **candidate.model_dump(exclude={"evidence"}),
+                evidence=ReplyEvidence(
+                    **candidate.evidence.model_dump(),
+                    messageId=payload.reply.messageId,
+                    span=span,
+                ),
+            )
+        except ValueError:
+            warnings.append(
+                f"Reply proposal {index} could not be verified and was omitted."
+            )
+            continue
+        if proposal not in proposals:
+            proposals.append(proposal)
+
+    if warnings and not proposals:
+        raise InvalidStructuredResponse()
+    return ReconcileResponse(
+        operationId=payload.operationId,
+        baseRevision=payload.baseRevision,
+        replyMessageId=payload.reply.messageId,
+        analysisStatus="partial" if warnings else "complete",
+        validationWarnings=warnings,
+        proposals=proposals,
     )
 
 

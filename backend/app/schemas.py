@@ -132,6 +132,66 @@ class AnalysisResponse(BaseModel):
     validationWarnings: list[str]
 
 
+ReplyId = Annotated[str, Field(pattern=r"^m[1-8]$")]
+
+
+class Reply(StrictRecord):
+    messageId: ReplyId
+    text: Annotated[str, Field(max_length=2000), AfterValidator(require_visible_text)]
+
+
+class Target(StrictRecord):
+    itemId: Annotated[str, Field(pattern=r"^[a-zA-Z0-9_-]{1,64}$")]
+    description: ProposalText
+    category: Category
+    status: Status
+    quotes: list[Annotated[str, AfterValidator(require_visible_text)]]
+
+
+class ReconcileRequest(StrictRecord):
+    operationId: Annotated[str, Field(pattern=r"^[0-9-]{1,64}$")]
+    baseRevision: Annotated[int, Field(ge=0)]
+    reply: Reply
+    targets: Annotated[list[Target], Field(max_length=24)]
+
+
+class ModelProposal(StrictRecord):
+    targetItemId: str | None
+    relation: Literal[
+        "answer", "partial", "unanswered", "new", "correction", "conflict", "unrelated"
+    ]
+    description: ProposalText
+    category: Category
+    impact: ProposalText
+    evidence: ModelEvidence
+
+
+class ModelReplyCandidate(StrictRecord):
+    proposals: Annotated[list[object], Field(max_length=12)]
+
+
+class ModelReply(StrictRecord):
+    proposals: list[ModelProposal]
+
+
+class ReplyEvidence(ModelEvidence):
+    messageId: ReplyId
+    span: Span
+
+
+class Proposal(ModelProposal):
+    evidence: ReplyEvidence
+
+
+class ReconcileResponse(BaseModel):
+    operationId: str
+    baseRevision: int
+    replyMessageId: ReplyId
+    analysisStatus: Literal["complete", "partial"]
+    validationWarnings: list[str]
+    proposals: list[Proposal]
+
+
 class HealthResponse(BaseModel):
     status: Literal["ok"] = "ok"
 

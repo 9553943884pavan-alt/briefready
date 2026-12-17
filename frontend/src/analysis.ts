@@ -46,13 +46,13 @@ export type Analysis = {
 export type AnalysisError = { message: string; retryable: boolean; retryAfterSeconds?: number };
 
 type JsonObject = Record<string, unknown>;
-const object = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null;
-const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
+export const object = (value: unknown): value is JsonObject => typeof value === 'object' && value !== null;
+export const nonblank = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 const natural = (value: unknown): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 const stringArray = (value: unknown): value is string[] => Array.isArray(value) && value.every(nonblank);
-const category = (value: unknown): value is Category => typeof value === 'string' && Object.hasOwn(CATEGORIES, value);
+export const category = (value: unknown): value is Category => typeof value === 'string' && Object.hasOwn(CATEGORIES, value);
 
-function evidenceShape(value: unknown): value is Evidence {
+export function evidenceShape(value: unknown): value is Evidence {
   return object(value) && nonblank(value.messageId) && nonblank(value.quote) && natural(value.occurrence) && object(value.span)
     && natural(value.span.start) && natural(value.span.end);
 }
@@ -169,18 +169,22 @@ export function readAnalysis(payload: unknown, sourceText: string): Analysis {
   };
 }
 
-export function analysisEndpoint(baseUrl: string | undefined): string {
-  return `${(baseUrl ?? '').trim().replace(/\/+$/, '')}/analyze`;
+export function analysisEndpoint(baseUrl: string | undefined, path = 'analyze'): string {
+  return `${(baseUrl ?? '').trim().replace(/\/+$/, '')}/${path}`;
 }
 
 export async function analyzeRequest(requestText: string): Promise<Analysis> {
+  return readAnalysis(await postAnalysis('analyze', { requestText }), requestText);
+}
+
+export async function postAnalysis(path: 'analyze' | 'reconcile', body: object): Promise<unknown> {
   // Allow the free backend to wake before its bounded provider request starts.
   const signal = AbortSignal.timeout(95_000);
   let response: Response;
   try {
-    response = await fetch(analysisEndpoint(import.meta.env?.VITE_API_BASE_URL), {
+    response = await fetch(analysisEndpoint(import.meta.env?.VITE_API_BASE_URL, path), {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ requestText }), signal,
+      body: JSON.stringify(body), signal,
     });
   } catch {
     throw {
@@ -190,7 +194,7 @@ export async function analyzeRequest(requestText: string): Promise<Analysis> {
   }
 
   const payload: unknown = await response.json().catch(() => null);
-  if (response.ok) return readAnalysis(payload, requestText);
+  if (response.ok) return payload;
   if (object(payload) && object(payload.error) && nonblank(payload.error.code) && nonblank(payload.error.message)
     && typeof payload.error.retryable === 'boolean') {
     const { message, retryable, retryAfterSeconds } = payload.error;

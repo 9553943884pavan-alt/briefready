@@ -1,14 +1,21 @@
 import { CATEGORIES, originalMessage } from './analysis.ts';
 import type { Analysis, AnalysisError, Category, Evidence, Item, Question, SourceMessage } from './analysis.ts';
+import { activeItems, emptyReply, isDisputed, reviewReply } from './replies.ts';
+import type { Proposal, ReplyAction, ReplyState } from './replies.ts';
+export { activeItems, isDisputed, replyProblem, replyTargets, submitReply } from './replies.ts';
 
 export type DraftEditor = { target: { type: 'source' | 'added'; id: string } | null; text: string; category: Category };
 type AddedRow = { id: string; text: string; category: Category };
-type Selection = { itemId: string; index: number; navigation: number };
+type Selection = { itemId: string; index: number; navigation: number; returnTo?: string };
 
 export type Session = {
   readonly schemaVersion: 2;
   readonly sessionId: string;
   readonly messages: readonly [SourceMessage, ...SourceMessage[]];
+  messageId: string;
+  revision: number;
+  proposals: Proposal[];
+  reply: ReplyState;
   analysis: Analysis | null;
   questions: Question[];
   selection: Selection | null;
@@ -38,7 +45,9 @@ export const initialState: Workspace = {
 };
 
 type ReviewAction =
-  | { type: 'inspect'; itemId: string; index: number }
+  | ReplyAction
+  | { type: 'selectMessage'; messageId: string }
+  | { type: 'inspect'; itemId: string; index: number; returnTo?: string }
   | { type: 'accept' | 'demote' | 'dismiss' | 'restore' | 'restoreDemotion'; itemId: string }
   | { type: 'questionText'; id: string; text: string }
   | { type: 'questionMove'; id: string; direction: -1 | 1 }
@@ -60,6 +69,7 @@ export type Action = ReviewAction
 function createSession(sessionId: string, sourceText: string, analysis: Analysis | null): Session {
   return {
     schemaVersion: 2, sessionId, messages: [originalMessage(sourceText)],
+    messageId: 'm0', revision: 0, proposals: [], reply: emptyReply,
     analysis, questions: analysis?.questions ?? [], selection: null, inspected: new Set(),
     accepted: new Set(), demoted: new Set(), dismissed: new Set(), editedBySourceId: new Map(), added: [],
     editor: null, preview: false,
@@ -68,16 +78,26 @@ function createSession(sessionId: string, sourceText: string, analysis: Analysis
 
 export function isConfirmed(session: Session, item: Item): boolean {
   return item.status === 'Confirmed' && item.reviewState !== 'Evidence error' && item.evidence.length > 0
-    && !session.demoted.has(item.itemId);
+    && !session.demoted.has(item.itemId) && !isDisputed(session, item.itemId)
+    && activeItems(session).includes(item);
 }
 
 function review(session: Session, action: ReviewAction): Session {
   switch (action.type) {
+    case 'replyText':
+    case 'replyStart':
+    case 'replyResult':
+    case 'replyError':
+    case 'decide':
+      return reviewReply(session, action);
+    case 'selectMessage':
+      return session.messages.some(m => m.messageId === action.messageId)
+        ? { ...session, messageId: action.messageId, selection: null } : session;
     case 'inspect': {
       const item = session.analysis?.items.find((item) => item.itemId === action.itemId);
       if (!item?.evidence[action.index]) return session;
-      const selection = { itemId: action.itemId, index: action.index, navigation: (session.selection?.navigation ?? 0) + 1 };
-      return { ...session, selection, inspected: new Set([...session.inspected, action.itemId]) };
+      const selection = { returnTo: action.returnTo, itemId: action.itemId, index: action.index, navigation: (session.selection?.navigation ?? 0) + 1 };
+      return { ...session, messageId: item.evidence[action.index].messageId, selection, inspected: new Set([...session.inspected, action.itemId]) };
     }
     case 'accept':
     case 'demote': {
@@ -102,13 +122,16 @@ function review(session: Session, action: ReviewAction): Session {
       dismissed.delete(action.itemId);
       accepted.delete(action.itemId);
       inspected.delete(action.itemId);
-      return { ...session, demoted, dismissed, accepted, inspected,
+      const proposals = session.proposals.map((p): Proposal =>
+        p.targetItemId === action.itemId && p.disposition === 'pending' ? { ...p, disposition: 'stale' } : p);
+      return { ...session, demoted, dismissed, accepted, inspected, proposals,
         selection: session.selection?.itemId === action.itemId ? null : session.selection };
     }
     case 'dismiss':
     case 'restore': {
       const item = session.analysis?.items.find((item) => item.itemId === action.itemId);
-      if (!item || item.reviewState === 'Evidence error' || isConfirmed(session, item)) return session;
+      if (!item || item.reviewState === 'Evidence error' || isConfirmed(session, item) || isDisputed(session, item.itemId)
+        || !activeItems(session).includes(item)) return session;
       const dismissed = new Set(session.dismissed);
       if (action.type === 'dismiss') dismissed.add(action.itemId);
       else dismissed.delete(action.itemId);
@@ -182,26 +205,51 @@ export function reducer(state: Workspace, action: Action): Workspace {
       return initialState;
     case 'copy':
       return { ...state, copy: action.value };
-    default:
-      return state.session ? { ...state, session: review(state.session, action), copy: null } : state;
+    default: {
+      const previous = state.session;
+      if (!previous) return state;
+      let session = review(previous, action);
+      if (session === previous) return state;
+      const changed = session.analysis !== previous.analysis || session.accepted !== previous.accepted
+        || session.proposals !== previous.proposals || session.dismissed !== previous.dismissed
+        || session.added !== previous.added;
+      if (changed) {
+        // Editing or demoting a reply withdraws its authority to resolve the earlier decision.
+        if (action.type === 'demote' || action.type === 'editorSave') {
+          const proposals = session.proposals.map((p): Proposal =>
+            p.disposition === 'accepted' && p.targetItemId && previous.accepted.has(p.itemId) && !session.accepted.has(p.itemId)
+              ? { ...p, disposition: 'pending' } : p);
+          session = { ...session, proposals };
+        }
+        const reply = session.reply.operationId ? { ...session.reply, operationId: null,
+          error: 'Scope changed while reviewing this reply. Analyze it again against the updated brief.' } : session.reply;
+        session = { ...session, revision: previous.revision + 1, reply };
+      }
+      return { ...state, session, copy: null };
+    }
   }
 }
 
 export function activeQuestions(session: Session): Question[] {
   // A mixed-link question may still mention the excluded decision in its text.
-  return session.questions.filter((q) => q.itemIds.every((id) => !session.dismissed.has(id)));
+  const active = new Set(activeItems(session).map(item => item.itemId));
+  const disputed = new Set(session.proposals.filter(p => p.disposition === 'pending' || p.disposition === 'rejected')
+    .map(p => 'dispute-' + p.itemId));
+  return session.questions.filter(q => q.itemIds.every(id => active.has(id) && !session.dismissed.has(id))
+    && (!q.questionId.startsWith('dispute-') || disputed.has(q.questionId))).slice(0, 5);
 }
 
 export function projectDraft(session: Session) {
   const source: Item[] = [];
   const open: Item[] = [];
   const user: Array<AddedRow & { origin: 'User edited' | 'User added'; original?: Item }> = [];
+  const active = new Set(activeItems(session));
   for (const item of session.analysis?.items ?? []) {
     const unchanged = isConfirmed(session, item) && session.inspected.has(item.itemId)
       && session.accepted.has(item.itemId) && !session.editedBySourceId.has(item.itemId);
     const edit = session.editedBySourceId.get(item.itemId);
-    if (!session.dismissed.has(item.itemId) && item.reviewState !== 'Evidence error' && !unchanged
-      && (!edit || item.status !== 'Confirmed')) open.push(item);
+    if (active.has(item) && !session.dismissed.has(item.itemId) && item.reviewState !== 'Evidence error' && !unchanged
+      && (!edit || item.status !== 'Confirmed' || isDisputed(session, item.itemId))) open.push(item);
     if (edit) user.push({ id: item.itemId, category: item.category, text: edit, origin: 'User edited', original: item });
     else if (unchanged) source.push(item);
   }
@@ -217,12 +265,20 @@ const placeholder = (item: Item) => item.reviewState === 'Evidence error'
 const userLabel = (row: { text: string; origin: string }) => `${singleLine(row.text)} (${row.origin} — client confirmation needed)`;
 const list = (items: string[]) => items.map((text) => `- ${text}`).join('\n');
 
+export function sourceLabel(item: Item) {
+  const id = item.evidence[0].messageId;
+  return 'Source — accepted from ' + (id === 'm0' ? 'request' : 'reply ' + id.slice(1));
+}
+
 export function checklistRows(draft: ReturnType<typeof projectDraft>): string[] {
+  // Website pages can arrive as features even when named as concrete deliverables.
+  const deliverable = (item: Item) => item.category === 'deliverable'
+    || (item.category === 'feature' && /\bpages?\b/i.test(item.description));
   return [
-    ...draft.source.filter((item) => item.category === 'deliverable').map((item) => `${singleLine(item.description)} (Source — accepted from request)`),
-    ...draft.pending.filter((item) => item.category === 'deliverable').map((item) => `${singleLine(item.description)} — Pending source review`),
-    ...draft.open.filter((item) => item.category === 'deliverable').map(placeholder),
-    ...draft.user.filter((item) => item.category === 'deliverable').map(userLabel),
+    ...draft.source.filter(deliverable).map((item) => `${singleLine(item.description)} (${sourceLabel(item)})`),
+    ...draft.pending.filter(deliverable).map((item) => `${singleLine(item.description)} — Pending source review`),
+    ...draft.open.filter(deliverable).map(placeholder),
+    ...draft.user.filter(row => row.original ? deliverable(row.original) : row.category === 'deliverable').map(userLabel),
   ];
 }
 
@@ -233,7 +289,7 @@ export function copyDraft(session: Session): string {
   return [
     'Working draft — client confirmation still needed',
     !session.analysis && 'Manual draft — no AI analysis performed.',
-    ['', 'Accepted source-backed scope', source.length ? list(source.map((item) => singleLine(item.description))) : 'No source claims have been accepted for this draft.'].join('\n'),
+    ['', 'Accepted source-backed scope', source.length ? list(source.map((item) => singleLine(item.description) + (item.evidence[0].messageId === 'm0' ? '' : ` (${sourceLabel(item)})`))) : 'No source claims have been accepted for this draft.'].join('\n'),
     ['', 'Pending source review', pending.length ? list(pending.map((item) => `${singleLine(item.description)} — Pending source review`)) : 'No source claims are awaiting review.'].join('\n'),
     ['', 'To be confirmed', open.length ? list(open.map(placeholder)) : 'No open decisions are listed.'].join('\n'),
     user.length > 0 && ['', 'User wording', list(user.map(userLabel))].join('\n'),

@@ -6,6 +6,7 @@ export default defineConfig(({ mode }) => {
     server: {
       proxy: {
         '/analyze': BRIEFREADY_API_TARGET,
+        '/reconcile': BRIEFREADY_API_TARGET,
         '/health': BRIEFREADY_API_TARGET,
       },
     },

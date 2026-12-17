@@ -2,9 +2,10 @@ import { Fragment, useEffect, useMemo, useRef } from 'react';
 import type { Dispatch, RefObject } from 'react';
 import { CATEGORIES } from './analysis.ts';
 import type { Category, Item, Question } from './analysis.ts';
+import { ReplyReview } from './ReplyReview.tsx';
 import {
-  activeQuestions, checklistRows, copyDraft, copyQuestions, impactLabel, isConfirmed,
-  projectDraft, sourceDetails, sourceSegments,
+  activeItems, activeQuestions, checklistRows, copyDraft, copyQuestions, impactLabel, isConfirmed,
+  isDisputed, projectDraft, sourceDetails, sourceLabel, sourceSegments,
 } from './workspace.ts';
 import type { Action, DraftEditor, Session, Workspace } from './workspace.ts';
 
@@ -33,9 +34,14 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   const items = session.analysis?.items;
   const selectedItem = items?.find((item) => item.itemId === selection?.itemId);
   const selectedEvidence = selection && selectedItem?.evidence[selection.index];
-  const message = selectedEvidence
-    ? session.messages.find((entry) => entry.messageId === selectedEvidence.messageId)
-    : session.messages[0];
+  const message = session.messages.find((entry) => entry.messageId === session.messageId);
+  const multiple = session.messages.length > 1;
+  const active = activeItems(session);
+  function recordLink(id: string) {
+    if (active.some((item) => item.itemId === id)) return rowId(id);
+    const proposal = session.proposals.find((p) => p.itemId === id || p.targetItemId === id);
+    return proposal ? `proposal-${proposal.itemId}` : 'replies';
+  }
   const segments = useMemo(() => message ? sourceSegments(message, items ?? []) : [], [message, items]);
   const selectedConfirmed = selectedItem && isConfirmed(session, selectedItem);
   const accepted = selectedItem && session.accepted.has(selectedItem.itemId);
@@ -54,23 +60,34 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   return (
     <aside className="panel source-pane" aria-labelledby="original-request">
       <div className="panel-heading">
-        <h2 id="original-request" tabIndex={-1}>{message?.kind === 'reply' ? `Reply ${message.ordinal}` : 'Original request'}</h2>
+        <h2 id="original-request" tabIndex={-1}>{multiple ? 'Client messages' : 'Original request'}</h2>
         <span className="tag neutral">Read only</span>
       </div>
+      {multiple && <select className="source-selector" aria-label="Source message" value={session.messageId}
+        onChange={(event) => dispatch({ type: 'selectMessage', messageId: event.target.value })}>
+        {session.messages.map((entry) => <option key={entry.messageId} value={entry.messageId}>
+          {entry.kind === 'request' ? 'Original request' : `Client reply ${entry.ordinal}`}
+        </option>)}
+      </select>}
       {!selection && <p className="source-hint">{session.analysis
-        ? <>Choose <strong>Inspect source</strong> on a requirement to see its wording here.</>
+        ? <>Inspect a quote to highlight its exact wording here.</>
         : 'Your original request stays here while you write a manual draft.'}</p>}
       <div className="source-scroll">
         <div className="source-text">{segments.map(({ start, text, ranges }) => {
           const active = Boolean(selectedEvidence && start >= selectedEvidence.span.start && start < selectedEvidence.span.end);
           const first = active && start === selectedEvidence?.span.start;
-          const linkedIds = ranges.map(({ item }) => rowId(item.itemId)).join(' ');
+          const linkedIds = ranges.map(({ item }) => recordLink(item.itemId)).join(' ');
           return active ? <mark key={start} ref={first ? markRef : undefined} tabIndex={first ? -1 : undefined}
             aria-describedby={first ? 'selected-source-label' : undefined} data-linked-records={linkedIds}>{text}</mark>
             : <Fragment key={start}>{text}</Fragment>;
         })}</div>
       </div>
-      {!selection && session.analysis && <div className="source-guide"><span className="guide-icon" aria-hidden="true">↗</span><p><strong>Keep the original in view</strong><br />Choose a quote to compare it with the request before accepting.</p></div>}
+      {!selection && multiple && <details className="technical">
+        <summary>Linked records</summary>
+        <ul>{items?.filter((item) => item.evidence.some((e) => e.messageId === session.messageId)).map((item) =>
+          <li key={item.itemId}><JumpLink id={recordLink(item.itemId)}>{item.description}</JumpLink></li>)}</ul>
+      </details>}
+      {!selection && !multiple && session.analysis && <div className="source-guide"><span className="guide-icon" aria-hidden="true">↗</span><p><strong>Keep the original in view</strong><br />Choose a quote to compare it with the request before accepting.</p></div>}
       {message && selectedItem && selectedEvidence && <div className="source-context">
         <div className="eyebrow" id="selected-source-label">Selected wording for {selectedItem.description}</div>
         {selectedConfirmed && <p>{edited ? 'This statement has edited draft wording. Revert that edit before accepting the original source claim.' : accepted ? 'Accepted source requirement' : 'Does this wording fully support the proposed claim? A matching quote alone does not establish its meaning.'}</p>}
@@ -81,15 +98,16 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
           }}>Accept source claim</button>}
           {selectedConfirmed && <button className="button secondary small" onClick={() => {
             dispatch({ type: 'demote', itemId: selectedItem.itemId });
-            requestAnimationFrame(() => jumpTo(rowId(selectedItem.itemId)));
+            const proposal = session.proposals.find((p) => p.itemId === selectedItem.itemId && p.targetItemId);
+            requestAnimationFrame(() => jumpTo(proposal ? `proposal-${proposal.itemId}` : rowId(selectedItem.itemId)));
           }}>Demote to Unclear</button>}
-          <JumpLink id={rowId(selectedItem.itemId)}>Back to requirement</JumpLink>
+          <JumpLink id={selection.returnTo ?? recordLink(selectedItem.itemId)}>{selection.returnTo ? 'Back to comparison' : 'Back to requirement'}</JumpLink>
         </div>
         <details className="technical">
           <summary>Evidence details</summary>
           <p>{sourceDetails(selectedEvidence)}</p>
           {related.size > 0 && <ul>{[...related.values()].map((item) => <li key={item.itemId}>
-            <JumpLink id={rowId(item.itemId)}>{item.description}</JumpLink>
+            <JumpLink id={recordLink(item.itemId)}>{item.description}</JumpLink>
           </li>)}</ul>}
         </details>
       </div>}
@@ -98,10 +116,11 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
 }
 
 function EvidenceLinks({ item, dispatch }: { item: Item; dispatch: Dispatch<Action> }) {
-  if (item.reviewState === 'Evidence error') return <p className="error-text">Source link could not be verified. <JumpLink id="original-request">View original request</JumpLink></p>;
+  if (item.reviewState === 'Evidence error') return <p className="error-text">Source link could not be verified. <JumpLink id="original-request">View source</JumpLink></p>;
   if (item.status === 'Missing') return <p className="subtle">Not stated in the request</p>;
   return <ul className="evidence-list">{item.evidence.map((evidence, index) => (
     <li key={`${evidence.span.start}-${index}`}>
+      {evidence.messageId !== 'm0' && <span className="tag neutral">Reply {evidence.messageId.slice(1)}</span>}
       <q>{evidence.quote}</q>
       <button className="text-button" onClick={() => dispatch({ type: 'inspect', itemId: item.itemId, index })}
         aria-label={`Inspect source for ${item.description}${item.evidence.length > 1 ? `, quote ${index + 1}` : ''}`}>Inspect source</button>
@@ -115,9 +134,11 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
   const accepted = confirmed && session.accepted.has(item.itemId);
   const edited = session.editedBySourceId.has(item.itemId);
   const questionsForItem = questions.filter((q) => q.itemIds.includes(item.itemId));
-  const relatedItems = session.analysis?.items.filter((other) => item.conflictsWith.includes(other.itemId)) ?? [];
+  const relatedItems = activeItems(session).filter((other) => item.conflictsWith.includes(other.itemId));
   const selected = session.selection?.itemId === item.itemId;
   const dismissed = session.dismissed.has(item.itemId);
+  const dispute = session.proposals.find((p) => p.targetItemId === item.itemId
+    && (p.relation === 'correction' || p.relation === 'conflict') && (p.disposition === 'rejected' || p.disposition === 'pending'));
   return <article className={`record status-${status.toLowerCase()}${selected ? ' selected' : ''}`} id={rowId(item.itemId)} tabIndex={-1}>
     <div className="record-meta">
       <span className={`tag ${status.toLowerCase()}`}>{confirmed ? (edited ? 'User edited' : accepted ? 'Accepted source requirement' : 'Pending source review') : status}</span>
@@ -125,6 +146,7 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
     </div>
     {!confirmed && item.reviewState !== 'Evidence error' && <p className="impact"><strong>This could change</strong> · {impactLabel(item, questionsForItem)}</p>}
     <h3>{item.description}</h3>
+    {dispute && <p className="conflict">Disputed scope. <JumpLink id={`proposal-${dispute.itemId}`}>Compare both statements</JumpLink></p>}
     {edited && !confirmed && <p className="subtle">Your replacement is in User wording and still needs client confirmation.</p>}
     <EvidenceLinks item={item} dispatch={dispatch} />
     {relatedItems.map((relatedItem) => <div className="conflict" key={relatedItem.itemId}>
@@ -135,11 +157,11 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
     {questionsForItem.length > 0 && <ul className="related-questions">{questionsForItem.map((q) => (
       <li key={q.questionId}><JumpLink id={questionId(q.questionId)}>{q.text.trim() || 'Untitled question'}</JumpLink></li>
     ))}</ul>}
-    {session.demoted.has(item.itemId) && <button className="text-button" onClick={() => {
+    {!dispute && session.demoted.has(item.itemId) && <button className="text-button" onClick={() => {
       dispatch({ type: 'restoreDemotion', itemId: item.itemId });
       requestAnimationFrame(() => jumpTo(rowId(item.itemId)));
     }}>Restore as pending source review</button>}
-    {!confirmed && item.reviewState !== 'Evidence error' && <button className="text-button quiet" onClick={() => {
+    {!dispute && !confirmed && item.reviewState !== 'Evidence error' && <button className="text-button quiet" onClick={() => {
       dispatch({ type: dismissed ? 'restore' : 'dismiss', itemId: item.itemId });
       requestAnimationFrame(() => jumpTo(dismissed ? rowId(item.itemId) : 'excluded-gaps'));
     }}>{dismissed ? 'Restore decision' : 'Exclude as immaterial or duplicate'}</button>}
@@ -194,7 +216,7 @@ function DraftSection({ session, dispatch }: { session: Session; dispatch: Dispa
     <div className="draft-group">
       <h3>Accepted source-backed scope</h3>
       {draft.source.length ? <ul className="draft-list">{draft.source.map((item) => <li key={item.itemId}>
-        <div><p>{item.description}</p><span className="subtle">Source — accepted from request</span></div>
+        <div><p>{item.description}</p><span className="subtle">{sourceLabel(item)}</span></div>
         <button className="text-button" disabled={editing} aria-label={`Edit ${item.description}`} onClick={() => openEditor({ target: { type: 'source', id: item.itemId }, text: item.description, category: item.category })}>Edit</button>
       </li>)}</ul> : <p className="subtle">No source claims have been accepted for this draft.</p>}
     </div>
@@ -300,7 +322,7 @@ function Handoff({ session, copy, dispatch }: { session: Session; copy: Workspac
 export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
   state: Workspace; session: Session; dispatch: Dispatch<Action>; headingRef: RefObject<HTMLHeadingElement | null>;
 }) {
-  const items = session.analysis?.items ?? [];
+  const items = activeItems(session);
   const confirmed = items.filter((item) => isConfirmed(session, item));
   const gaps = items.filter((item) => item.reviewState !== 'Evidence error' && !isConfirmed(session, item) && !session.dismissed.has(item.itemId));
   const unverified = items.filter((item) => item.reviewState === 'Evidence error');
@@ -308,6 +330,10 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
   const questions = activeQuestions(session);
   const analysis = session.analysis;
   const pendingCount = confirmed.filter((item) => !session.accepted.has(item.itemId) && !session.editedBySourceId.has(item.itemId)).length;
+  const disputed = gaps.some((item) => isDisputed(session, item.itemId));
+  const nextStep = disputed ? 'Compare the disputed statements in Client replies'
+    : session.proposals.some((p) => p.disposition === 'pending') ? 'Review the client’s reply and inspect each proposal'
+    : pendingCount ? `Inspect ${pendingCount} source ${pendingCount === 1 ? 'claim' : 'claims'}` : 'Review open decisions and handoff';
   return <main className="page-inner workspace">
     <div className="workspace-intro">
       <span className="intro-kicker">YOUR REVIEW WORKSPACE</span>
@@ -316,15 +342,23 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
         : <p className="subtle">No AI analysis performed. Add your own draft wording below.</p>}
     </div>
     <nav className="workspace-nav" aria-label="Review sections">
-      <JumpLink id="original-request">View original request</JumpLink>
+      <JumpLink id="original-request">{session.messages.length > 1 ? 'Client messages' : 'View original request'}</JumpLink>
+      {analysis && <JumpLink id="replies">Client replies</JumpLink>}
       {analysis && <><JumpLink id="evidence-map">Evidence Map</JumpLink><JumpLink id="scope-xray">Scope X-ray</JumpLink><JumpLink id="questions">Questions</JumpLink></>}
       <JumpLink id="draft">Draft &amp; checklist</JumpLink><JumpLink id="handoff">Safe handoff</JumpLink>
     </nav>
-    {analysis && <div className="review-progress" role="status"><div><span className="progress-label">YOUR NEXT STEP</span><strong>{pendingCount ? `Inspect ${pendingCount} source ${pendingCount === 1 ? 'claim' : 'claims'}` : 'Review open decisions and handoff'}</strong></div><div className="progress-metrics"><span><b>{session.accepted.size}</b> accepted</span><span><b>{gaps.length}</b> open {gaps.length === 1 ? 'decision' : 'decisions'}</span></div></div>}
+    {analysis && <div className="review-progress" role="status">
+      <div><span className="progress-label">YOUR NEXT STEP</span><strong>{nextStep}</strong></div>
+      <div className="progress-metrics">
+        <span><b>{projectDraft(session).source.length}</b> accepted</span>
+        <span><b>{gaps.length}</b> open {gaps.length === 1 ? 'decision' : 'decisions'}</span>
+      </div>
+    </div>}
     <div className="workspace-grid">
       <SourcePane session={session} dispatch={dispatch} />
       <div className="review-stack">
         {analysis && <>
+          <ReplyReview session={session} dispatch={dispatch} />
           {(analysis.analysisStatus === 'partial' || analysis.validationWarnings.length > 0) && <div className="notice" role="status">
             <strong>{analysis.analysisStatus === 'partial' ? 'Partial analysis' : 'Analysis notes'}</strong>
             <p>Review the results below and check the original wording before copying.</p>
@@ -332,7 +366,7 @@ export function ReviewWorkspace({ state, session, dispatch, headingRef }: {
           </div>}
           <section className="panel review-section evidence-section" aria-labelledby="evidence-map">
             <div className="panel-heading"><h2 id="evidence-map" tabIndex={-1}>Evidence Map</h2><span className="count">{confirmed.length}</span></div>
-            <p className="subtle">Start here: inspect the original wording, then accept a supported claim or demote it to unclear.</p>
+            <p className="subtle">Inspect the client’s wording, then accept the claim or mark it unclear.</p>
             {!confirmed.length && <p className="empty">No confirmed requirements are proposed.</p>}
             <div className="record-stack">{confirmed.map((item) => <Requirement key={item.itemId} item={item} session={session} dispatch={dispatch} questions={questions} />)}</div>
           </section>
