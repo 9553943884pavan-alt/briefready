@@ -5,6 +5,9 @@ RUN npm ci --include=dev
 COPY frontend/index.html frontend/tsconfig.json frontend/vite.config.ts ./
 COPY frontend/public ./public
 COPY frontend/src ./src
+ARG VITE_FIREBASE_API_KEY
+ARG VITE_FIREBASE_APP_ID
+ARG VITE_GOOGLE_SIGN_IN=false
 RUN npm run build
 
 FROM python:3.12-slim-bookworm

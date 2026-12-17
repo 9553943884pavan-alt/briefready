@@ -1,0 +1,13 @@
+.workspace-nav { position: sticky; top: 0; z-index: 3; padding: 8px; background: var(--canvas); border: 1px solid #dce5df; border-radius: 14px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; }
+.workspace-nav a { flex: none; }
+.workspace-nav a:focus-visible, .workspace button:focus-visible, .workspace summary:focus-visible, .workspace input:focus-visible, .workspace textarea:focus-visible, .workspace select:focus-visible { outline: 3px solid #14786c; outline-offset: 3px; }
+.source-pane { top: 92px; max-height: calc(100vh - 108px); }
+.review-section > .record-stack, .reply-comparisons { max-height: 36rem; overflow: auto; padding: 3px; }
+.review-section h2, .workspace h3, .workspace article { scroll-margin-top: 150px; }
+.reply-history summary, .pdf-text summary { cursor: pointer; padding-block: 10px; }
+.pdf-export { border-top: 1px solid #dce5df; margin-top: 24px; padding-top: 20px; }
+@media (max-width: 899px) {
+  .source-pane { max-height: none; }
+  .workspace :is(h2, h3, article, button, textarea, select, mark) { scroll-margin-top: 84px; }
+}
+@media (prefers-reduced-motion: reduce) { .workspace * { scroll-behavior: auto !important; } }

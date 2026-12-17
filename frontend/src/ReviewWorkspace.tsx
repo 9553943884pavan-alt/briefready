@@ -185,8 +185,8 @@ function QuestionQueue({ session, dispatch }: { session: Session; dispatch: Disp
           <p className="impact" lang={q.outputLanguage}>{q.impactReason}</p>
           <ul className="related-questions">{linkedItems.map((item) => <li key={item.itemId}><JumpLink id={rowId(item.itemId)}>{item.description}</JumpLink></li>)}</ul>
           <div className="button-row">
-            <button className="button secondary small" disabled={index === 0} aria-label={`Move question ${index + 1} up`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: -1 })}>Move up</button>
-            <button className="button secondary small" disabled={index === questions.length - 1} aria-label={`Move question ${index + 1} down`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: 1 })}>Move down</button>
+            <button className="button secondary small" disabled={index === 0} aria-label={`Move up, question ${index + 1}`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: -1 })}>Move up</button>
+            <button className="button secondary small" disabled={index === questions.length - 1} aria-label={`Move down, question ${index + 1}`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: 1 })}>Move down</button>
             <button className="text-button quiet" aria-label={`Remove question ${index + 1}`} onClick={() => {
               const next = questions[index + 1] ?? questions[index - 1];
               dispatch({ type: 'questionRemove', id: q.questionId });

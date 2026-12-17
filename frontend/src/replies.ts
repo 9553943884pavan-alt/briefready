@@ -2,7 +2,7 @@ import { category, evidenceShape, nonblank, object, postAnalysis, validEvidence 
 import type { Item, OutputLanguage, Question, SourceMessage } from './analysis.ts';
 import type { Action, Session } from './workspace.ts';
 
-const relations = ['answer', 'partial', 'unanswered', 'new', 'conflict', 'correction', 'unrelated'] as const;
+export const relations = ['answer', 'partial', 'unanswered', 'new', 'conflict', 'correction', 'unrelated'] as const;
 export type Proposal = {
   outputLanguage: OutputLanguage;
   itemId: string;
@@ -19,7 +19,7 @@ export type ReplyAction =
 export type ReplyState = { text: string; operationId: string | null; error: string | null; notice: string | null };
 export const emptyReply: ReplyState = { text: '', operationId: null, error: null, notice: null };
 
-const replacement = (p: Proposal) => p.relation === 'conflict' || p.relation === 'correction';
+export const replacement = (p: Proposal) => p.relation === 'conflict' || p.relation === 'correction';
 export function isDisputed(session: Session, id: string): boolean {
   return session.proposals.some(p => p.targetItemId === id && replacement(p)
     && (p.disposition === 'pending' || p.disposition === 'rejected'));
@@ -144,6 +144,20 @@ function pageCount(text: string) {
   return counts.map(words => words.indexOf(token)).find(n => n > 0);
 }
 
+export function replacementGap(proposal: Proposal, target: Item, candidate: Item) {
+  const before = pageCount(target.description) ?? pageCount(target.evidence[0]?.quote ?? '');
+  const after = pageCount(candidate.description) ?? pageCount(candidate.evidence[0]?.quote ?? '');
+  if (!before || !after || before === after) return null;
+  const [description, impact, question] = proposal.outputLanguage === 'hi'
+    ? [`संशोधित वेबसाइट के ${after} पेज के नाम`, 'पेज की नई सूची की पुष्टि करें।', `वेबसाइट में अब कौन से ${after} पेज चाहिए?`]
+    : proposal.outputLanguage === 'hi-Latn'
+      ? [`Nayi website ke ${after} page ke naam`, 'Pannon ki nayi list pakki karein.', `Website mein ab kaun se ${after} page chahiye?`]
+      : [`Page names for the revised ${after}-page scope`, 'Confirm the updated list of deliverables.', `Which pages should the revised ${after}-page site include?`];
+  const item: Item = { itemId: candidate.itemId + '-gap', category: 'deliverable', status: 'Missing', origin: 'Source',
+    reviewState: 'Needs review', description, evidence: [], conflictsWith: [], impact };
+  return { item, question: questionFor(item.itemId, question, impact, proposal.outputLanguage) };
+}
+
 function decide(session: Session, action: Extract<ReplyAction, { type: 'decide' }>): Session {
   const { itemId, decision } = action;
   const p = session.proposals.find(entry => entry.itemId === itemId);
@@ -169,18 +183,10 @@ function decide(session: Session, action: Extract<ReplyAction, { type: 'decide' 
   const next = { ...session, proposals, accepted };
   if (!target || !replacement(p)) return next;
   const candidate = session.analysis.items.find(i => i.itemId === itemId)!;
-  const before = pageCount(target.description) ?? pageCount(target.evidence[0]?.quote ?? '');
-  const after = pageCount(candidate.description) ?? pageCount(candidate.evidence[0].quote);
-  if (!before || !after || before === after || session.analysis.items.some(i => i.itemId === itemId + '-gap')) return next;
-  const [description, impact, question] = p.outputLanguage === 'hi'
-    ? [`संशोधित वेबसाइट के ${after} पेज के नाम`, 'पेज की नई सूची की पुष्टि करें।', `वेबसाइट में अब कौन से ${after} पेज चाहिए?`]
-    : p.outputLanguage === 'hi-Latn'
-      ? [`Nayi website ke ${after} page ke naam`, 'Pannon ki nayi list pakki karein.', `Website mein ab kaun se ${after} page chahiye?`]
-      : [`Page names for the revised ${after}-page scope`, 'Confirm the updated list of deliverables.', `Which pages should the revised ${after}-page site include?`];
-  const gap: Item = { itemId: itemId + '-gap', category: 'deliverable', status: 'Missing', origin: 'Source',
-    reviewState: 'Needs review', description, evidence: [], conflictsWith: [], impact };
-  return { ...next, analysis: { ...session.analysis, items: [...session.analysis.items, gap] },
-    questions: [...session.questions, questionFor(gap.itemId, question, impact, p.outputLanguage)] };
+  const gap = replacementGap(p, target, candidate);
+  if (!gap || session.analysis.items.some(i => i.itemId === gap.item.itemId)) return next;
+  return { ...next, analysis: { ...session.analysis, items: [...session.analysis.items, gap.item] },
+    questions: [...session.questions, gap.question] };
 }
 
 export function reviewReply(session: Session, action: ReplyAction): Session {

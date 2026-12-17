@@ -37,9 +37,21 @@ async def normalize_body_limit_error(
     response = await call_next(request)
     # The receive-side body limit can emit 413 directly, bypassing handlers.
     if response.status_code == 413:
-        return error_response(
+        response = error_response(
             AnalysisError(413, "INPUT_TOO_LARGE", "The request is larger than 64 KiB.")
         )
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; "
+        "object-src blob:; "
+        "script-src 'self' https://apis.google.com; style-src 'self' 'unsafe-inline'; "
+        "font-src 'self'; img-src 'self' data: https:; "
+        "connect-src 'self' blob: https://identitytoolkit.googleapis.com "
+        "https://securetoken.googleapis.com https://firestore.googleapis.com; "
+        "frame-src 'self' blob: https://briefready-19.firebaseapp.com https://apis.google.com"
+    )
     return response
 
 
@@ -128,7 +140,11 @@ async def run_analysis(
     request: Request, payload: AnalysisRequest | ReconcileRequest
 ) -> tuple[str, bool]:
     gate = request.app.state.demo_gate
-    retry_after = await gate.acquire()
+    retry_after = await gate.acquire(
+        request.client.host
+        if request.client and os.getenv("BRIEFREADY_DIRECT_PEERS") == "1"
+        else None
+    )
     if retry_after is not None:
         raise AnalysisError(
             429,

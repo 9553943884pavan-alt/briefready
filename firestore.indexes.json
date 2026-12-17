@@ -1,0 +1,6 @@
+{
+  "indexes": [],
+  "fieldOverrides": [
+    { "collectionGroup": "savedBriefs", "fieldPath": "snapshotJson", "indexes": [] }
+  ]
+}

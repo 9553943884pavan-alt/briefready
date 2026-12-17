@@ -47,3 +47,22 @@ def test_minute_and_day_budgets_recover(monkeypatch) -> None:
         await gate.release()
 
     asyncio.run(check())
+
+
+def test_direct_peer_budget_is_independent_and_expires(monkeypatch) -> None:
+    clock = [100.0]
+    monkeypatch.setattr(demo_gate.time, "monotonic", lambda: clock[0])
+
+    async def check() -> None:
+        gate = DemoGate()
+        for _ in range(4):
+            assert await gate.acquire("peer-a") is None
+            await gate.release()
+        assert await gate.acquire("peer-a") == 61
+        assert await gate.acquire("peer-b") is None
+        await gate.release()
+        clock[0] += 61
+        assert await gate.acquire("peer-a") is None
+        await gate.release()
+
+    asyncio.run(check())

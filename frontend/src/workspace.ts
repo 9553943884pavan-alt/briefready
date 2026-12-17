@@ -61,6 +61,7 @@ type ReviewAction =
   | { type: 'preview'; show: boolean };
 
 export type Action = ReviewAction
+  | { type: 'openBrief'; session: Session }
   | { type: 'outputLanguage'; language: OutputLanguage }
   | { type: 'input'; input: string; synthetic?: boolean }
   | { type: 'start'; requestId: string; retry: boolean }
@@ -192,6 +193,9 @@ function review(session: Session, action: ReviewAction): Session {
 
 export function reducer(state: Workspace, action: Action): Workspace {
   switch (action.type) {
+    case 'openBrief':
+      return { ...initialState, input: action.session.messages[0].text,
+        outputLanguage: action.session.outputLanguage, session: action.session };
     case 'outputLanguage':
       if (state.request.phase === 'loading' || state.session?.reply.operationId) return state;
       return { ...state, outputLanguage: action.language,

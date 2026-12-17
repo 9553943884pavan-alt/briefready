@@ -1,0 +1,38 @@
+rules_version = '2';
+// The immutable path UID is the only owner. Clients validate the opaque v2 review on reopen.
+// A permanent deletion lock prevents old tokens from recreating a removed user's briefs.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true
+        && request.auth.token.exp > request.time.toMillis() / 1000;
+    }
+    match /users/{uid} {
+      allow get: if isOwner(uid);
+      allow create: if isOwner(uid) && request.resource.data == {'deleting': true}
+        && request.auth.token.auth_time > request.time.toMillis() / 1000 - 300;
+
+      match /savedBriefs/{briefId} {
+        function validBrief(data) {
+          return isOwner(uid) && !exists(/databases/$(database)/documents/users/$(uid))
+            && briefId.matches('[A-Za-z0-9]{20}')
+            && data.keys().hasOnly(['schemaVersion','title','snapshotJson','saveRevision','createdAt','updatedAt'])
+            && data.schemaVersion is int && data.schemaVersion == 2
+            && data.title is string && data.title.size() <= 120 && data.title.matches('.*[^\\s].*')
+            && data.snapshotJson is string && data.snapshotJson.size() > 0
+            && data.snapshotJson.toUtf8().size() <= 262144
+            && data.saveRevision is int && data.saveRevision > 0 && data.saveRevision <= 2147483647
+            && data.updatedAt == request.time;
+        }
+        allow get, delete: if isOwner(uid);
+        allow list: if isOwner(uid) && request.query.limit <= 10;
+        allow create: if validBrief(request.resource.data)
+          && request.resource.data.createdAt == request.time && request.resource.data.saveRevision == 1;
+        allow update: if validBrief(request.resource.data)
+          && request.resource.data.createdAt == resource.data.createdAt
+          && request.resource.data.saveRevision == resource.data.saveRevision + 1;
+      }
+    }
+  }
+}

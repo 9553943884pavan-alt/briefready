@@ -1273,7 +1273,7 @@ def test_copy_owner_is_not_a_page_total_conflict(fake_groq) -> None:
 def test_demo_budget_rejects_before_provider_call(monkeypatch, fake_groq) -> None:
     requests = fake_groq(lambda _: completion({"items": [], "questions": []}))
 
-    async def busy(_self: DemoGate) -> int:
+    async def busy(_self: DemoGate, _peer: str | None = None) -> int:
         return 11
 
     monkeypatch.setattr(DemoGate, "acquire", busy)
@@ -1749,3 +1749,22 @@ def test_missing_explicit_site_total_retains_source_and_review_gate(
     assert added["evidence"][0]["quote"] == total
     assert added["reviewState"] == "Needs review"
     assert result["brief"]["rows"][1]["copyEligible"] is False
+
+
+def test_security_headers_cover_success_and_body_errors() -> None:
+    for response in (
+        send_request("GET", "/health"),
+        send_request(
+            "POST",
+            "/analyze",
+            content=b"x" * 65537,
+            headers={"Content-Type": "application/json"},
+        ),
+    ):
+        assert response.headers["x-content-type-options"] == "nosniff"
+        policy = response.headers["content-security-policy"]
+        assert "frame-ancestors 'none'" in policy
+        assert "https://briefready-19.firebaseapp.com" in policy
+        assert "object-src blob:;" in policy
+        assert "connect-src 'self' blob:" in policy
+        assert "https://firestore.googleapis.com" in policy
