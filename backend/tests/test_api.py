@@ -9,6 +9,7 @@ from groq import AsyncGroq
 from app import provider
 from app.demo_gate import DemoGate
 from app.main import app
+from app.page_scope import page_counts
 
 PLACEHOLDER = "replace_with_your_groq_free_key"
 SYNTHETIC_KEY = "synthetic-key-for-unit-tests"
@@ -1516,3 +1517,235 @@ def test_reply_provider_failures_are_safe_and_never_retried(fake_groq, status) -
     assert "About" not in response.text
     if status == 429:
         assert response.headers["Retry-After"] == "12"
+
+
+@pytest.mark.parametrize(
+    "language, instruction",
+    [("en", "English"), ("hi", "Hindi in Devanagari"), ("hi-Latn", "Romanized Hindi")],
+)
+def test_output_language_applies_once_per_call_and_keeps_exact_quotes(
+    fake_groq, language, instruction
+) -> None:
+    quote = "क्षेत्र की सूची"
+    text = f"📌 {quote}\r\n३ पेज — {quote}"
+    evidence = {"quote": quote, "occurrence": 1}
+    responses = iter(
+        [
+            {
+                "items": [item(1, "List", evidence=[evidence], status="Confirmed")],
+                "questions": [],
+            },
+            {"proposals": [{**proposal(quote), "evidence": evidence}]},
+        ]
+    )
+    requests = fake_groq(lambda _: completion(next(responses)))
+    intake = send_request(
+        "POST", "/analyze", json={"requestText": text, "outputLanguage": language}
+    ).json()
+    reply = send_request(
+        "POST", "/reconcile", json={**reply_payload(text), "outputLanguage": language}
+    ).json()
+    assert intake["sourceText"] == text
+    assert len(requests) == 2
+    for request in requests:
+        prompt = json.loads(request.content)["messages"][0]["content"]
+        assert f"Output language: {instruction}" in prompt
+    for message_id, entry in [
+        ("m0", intake["items"][0]["evidence"][0]),
+        ("m2", reply["proposals"][0]["evidence"]),
+    ]:
+        assert entry == {
+            **evidence,
+            "span": {"start": text.rindex(quote), "end": len(text)},
+            "messageId": message_id,
+        }
+
+
+def test_reject_unknown_output_language_before_both_calls(fake_groq) -> None:
+    requests = fake_groq(lambda _: completion({}))
+    for path, payload in [
+        ("/analyze", {"requestText": "Home"}),
+        ("/reconcile", reply_payload()),
+    ]:
+        response = send_request(
+            "POST", path, json={**payload, "outputLanguage": "auto"}
+        )
+        assert response.status_code == 400
+    assert not requests
+
+
+def test_romanized_number_needs_a_hindi_cue_for_english_do():
+    assert page_counts("Do pages need updates?") == set()
+    assert page_counts("Do pages ki website chahiye.") == {2}
+
+
+@pytest.mark.parametrize(
+    "source,quote,description,category,status",
+    [
+        ("३ पेज चाहिए।", "३ पेज", "Three pages", "deliverable", "Confirmed"),
+        ("तीन पेज चाहिए।", "तीन पेज", "5 pages", "deliverable", "Unclear"),
+        ("Teen pages chahiye.", "Teen pages", "तीन पेज", "deliverable", "Confirmed"),
+        ("पाँच पेज चाहिए।", "पाँच पेज", "Three pages", "deliverable", "Unclear"),
+        (
+            "Home aur Contact chahiye, payment gateway nahi chahiye.",
+            "Contact",
+            "Contact page",
+            "deliverable",
+            "Confirmed",
+        ),
+        (
+            "Home aur Contact chahiye, payment gateway nahi chahiye.",
+            "payment gateway",
+            "Include payment gateway",
+            "feature",
+            "Unclear",
+        ),
+        ("Logo नहीं चाहिए।", "Logo नहीं चाहिए", "Logo required", "feature", "Unclear"),
+        ("Logo नहीं चाहिए।", "Logo", "Do not include a logo", "feature", "Unclear"),
+        (
+            "Logo नहीं चाहिए।",
+            "Logo नहीं चाहिए",
+            "Do not include a logo",
+            "feature",
+            "Confirmed",
+        ),
+        (
+            "Logo नहीं चाहिए। फोटो मैं भेजूँगा।",
+            "फोटो मैं भेजूँगा",
+            "Client provides photos",
+            "responsibility",
+            "Confirmed",
+        ),
+        (
+            "Agar approval mile to blog banao.",
+            "blog",
+            "Build a blog",
+            "feature",
+            "Unclear",
+        ),
+        ("अगर मंज़ूरी मिले तो ब्लॉग जोड़ें।", "ब्लॉग", "Add a blog", "feature", "Unclear"),
+        ("जल्दी चाहिए।", "जल्दी चाहिए", "Deliver tomorrow", "date", "Unclear"),
+        (
+            "jaldi launch karo",
+            "jaldi launch karo",
+            "Launch tomorrow",
+            "date",
+            "Unclear",
+        ),
+        ("२२ दिसंबर से पहले", "२२ दिसंबर से पहले", "On 22 December", "date", "Unclear"),
+        (
+            "22 December se pehle",
+            "22 December se pehle",
+            "Before 22 December",
+            "date",
+            "Confirmed",
+        ),
+    ],
+)
+def test_multilingual_qualifiers(
+    fake_groq, source, quote, description, category, status
+):
+    fake_groq(
+        lambda _: completion(
+            {"items": [item(1, description, quote, category=category)], "questions": []}
+        )
+    )
+    result = send_request("POST", "/analyze", json={"requestText": source}).json()
+    assert result["items"][0]["status"] == status
+    assert result["items"][0]["evidence"][0]["quote"] == quote
+
+
+@pytest.mark.parametrize(
+    "source,quote,target,relation,expected",
+    [
+        ("शायद About रखेंगे।", "About", "i3", "answer", "partial"),
+        ("Agar time mila to About.", "About", "i3", "answer", "partial"),
+        ("About नहीं चाहिए।", "About", "i3", "answer", "partial"),
+        ("जल्दी", "जल्दी", "i2", "answer", "partial"),
+        ("22 December se pehle", "22 December", "i2", "answer", "partial"),
+        ("पाँच पेज चाहिए।", "पाँच पेज", "i1", "answer", "conflict"),
+        ("सुधार: पाँच पेज चाहिए।", "सुधार: पाँच पेज चाहिए", "i1", "correction", "correction"),
+        (
+            "Teen ki jagah paanch pages.",
+            "Teen ki jagah paanch pages",
+            "i1",
+            "correction",
+            "correction",
+        ),
+    ],
+)
+def test_multilingual_replies(fake_groq, source, quote, target, relation, expected):
+    fake_groq(lambda _: completion({"proposals": [proposal(quote, target, relation)]}))
+    result = send_request("POST", "/reconcile", json=reply_payload(source)).json()
+    assert result["proposals"][0]["relation"] == expected
+
+
+def test_mistranslated_reply_count_cannot_be_accepted_as_answer(fake_groq):
+    change = {**proposal("५ पेज"), "description": "Seven pages"}
+    fake_groq(lambda _: completion({"proposals": [change]}))
+    result = send_request("POST", "/reconcile", json=reply_payload("५ पेज चाहिए।"))
+    assert result.json()["proposals"][0]["relation"] == "partial"
+
+
+def test_omitted_negation_needs_literal_support_in_the_same_clause(fake_groq):
+    text = "Logo नहीं चाहिए"
+    fake_groq(lambda _: completion({"items": [item(1, text, "Logo")], "questions": []}))
+    response = send_request("POST", "/analyze", json={"requestText": text})
+    claim = response.json()["items"][0]
+    assert claim["status"] == "Confirmed"
+    assert [e["quote"] for e in claim["evidence"]] == ["Logo", text]
+
+
+@pytest.mark.parametrize("language,fragment", [("hi", "पेज"), ("hi-Latn", "kitne")])
+def test_cross_language_page_conflict(fake_groq, language, fragment):
+    fake_groq(
+        lambda _: completion(
+            {
+                "items": [
+                    item(1, "Three pages", "तीन पेज"),
+                    item(2, "पाँच पेज", "5 pages"),
+                ],
+                "questions": [],
+            }
+        )
+    )
+    result = send_request(
+        "POST",
+        "/analyze",
+        json={"requestText": "तीन पेज चाहिए। 5 pages.", "outputLanguage": language},
+    ).json()
+    assert result["items"][0]["conflictsWith"] == ["i2"]
+    assert fragment in result["questions"][0]["text"]
+
+
+@pytest.mark.parametrize(
+    "source,total",
+    [
+        (
+            "Teen pages ki website chahiye: Home, About aur Contact.",
+            "Teen pages ki website chahiye",
+        ),
+        ("तीन पेज की वेबसाइट चाहिए। होम और संपर्क रखें।", "तीन पेज की वेबसाइट चाहिए"),
+        ("Teen pages ki website nahi chahiye.", None),
+        ("Agar budget ho, teen pages ki website chahiye.", None),
+        ("अगर मंजूरी मिले:\nतीन पेज की वेबसाइट चाहिए।", None),
+        ("Teen pages ki website chahiye. Paanch pages.", None),
+    ],
+)
+def test_missing_explicit_site_total_retains_source_and_review_gate(
+    fake_groq, source, total
+):
+    fake_groq(
+        lambda _: completion(
+            {"items": [item(1, "Deadline", category="date")], "questions": []}
+        )
+    )
+    result = send_request("POST", "/analyze", json={"requestText": source}).json()
+    if total is None:
+        assert len(result["items"]) == 1
+        return
+    added = result["items"][1]
+    assert added["description"] == "3-page website"
+    assert added["evidence"][0]["quote"] == total
+    assert added["reviewState"] == "Needs review"
+    assert result["brief"]["rows"][1]["copyEligible"] is False

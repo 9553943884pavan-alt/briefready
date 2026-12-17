@@ -4,6 +4,7 @@ import { analyzeRequest, MAX_REQUEST_POINTS } from './analysis.ts';
 import type { AnalysisError } from './analysis.ts';
 import { applyTextareaChange, replaceTextareaRange, textareaValue } from './requestText.ts';
 import { initialState, reducer } from './workspace.ts';
+import { LanguageChoice } from './OutputLanguage.tsx';
 import { ReviewWorkspace } from './ReviewWorkspace.tsx';
 
 const synthetic = "Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.";
@@ -58,7 +59,7 @@ export function App() {
     dispatch({ type: 'start', requestId, retry });
     setRetryReady(false);
     try {
-      const analysis = await analyzeRequest(input);
+      const analysis = await analyzeRequest(input, state.outputLanguage);
       dispatch({ type: 'success', requestId, analysis });
     } catch (failure) {
       const error = failure as AnalysisError;
@@ -108,7 +109,7 @@ export function App() {
             </div>
             <textarea id="request-text" ref={inputRef} rows={8} value={textareaValue(state.input)} readOnly={busy}
               aria-describedby="request-count request-privacy" aria-invalid={oversize || undefined}
-              placeholder="Paste an email, chat message or request here…" spellCheck={false}
+              placeholder="Paste a request in English, Hindi or Hinglish…" spellCheck={false}
               onChange={(event) => dispatch({ type: 'input', input: applyTextareaChange(state.input, event.target.value) })}
               onPaste={capturePaste}
             />
@@ -116,6 +117,7 @@ export function App() {
               <span>{oversize ? 'Shorten the request to 8,000 characters or fewer.' : 'Plain text'}</span>
               <span className={oversize ? 'error-text' : undefined}>{count.toLocaleString()} / 8,000</span>
             </div>
+            <LanguageChoice value={state.outputLanguage} busy={busy} dispatch={dispatch} />
             {failure && <div className="notice error" role="alert">
               <strong>Analysis unavailable</strong>
               <p>{failure.message}</p>

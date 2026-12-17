@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Dispatch } from 'react';
 import type { Item } from './analysis.ts';
+import { LanguageChoice } from './OutputLanguage.tsx';
 import { applyTextareaChange, replaceTextareaRange, textareaValue } from './requestText.ts';
 import { activeItems, isDisputed, replyProblem, replyTargets, submitReply } from './workspace.ts';
 import type { Action, Session } from './workspace.ts';
@@ -43,6 +44,7 @@ function Composer({ session, dispatch }: Props) {
       <span className="error-text" role="status">{text && problem}</span>
       <span>{Array.from(text).length.toLocaleString()} / 2,000</span>
     </div>
+    <LanguageChoice value={session.outputLanguage} busy={busy} dispatch={dispatch} />
     <p id="reply-privacy">Groq receives this reply and the project details below. Remove private information first.</p>
     <details className="technical">
       <summary>Preview project details sent with this reply</summary>

@@ -1,5 +1,5 @@
 import { CATEGORIES, originalMessage } from './analysis.ts';
-import type { Analysis, AnalysisError, Category, Evidence, Item, Question, SourceMessage } from './analysis.ts';
+import type { Analysis, AnalysisError, Category, Evidence, Item, OutputLanguage, Question, SourceMessage } from './analysis.ts';
 import { activeItems, emptyReply, isDisputed, reviewReply } from './replies.ts';
 import type { Proposal, ReplyAction, ReplyState } from './replies.ts';
 export { activeItems, isDisputed, replyProblem, replyTargets, submitReply } from './replies.ts';
@@ -13,6 +13,7 @@ export type Session = {
   readonly sessionId: string;
   readonly messages: readonly [SourceMessage, ...SourceMessage[]];
   messageId: string;
+  outputLanguage: OutputLanguage;
   revision: number;
   proposals: Proposal[];
   reply: ReplyState;
@@ -32,6 +33,7 @@ export type Session = {
 type RequestState = { phase: 'idle' } | { phase: 'loading'; requestId: string }
   | { phase: 'error'; requestId: string; error: AnalysisError; retryAt: number };
 export type Workspace = {
+  outputLanguage: OutputLanguage;
   input: string;
   synthetic: boolean;
   request: RequestState;
@@ -41,7 +43,7 @@ export type Workspace = {
 };
 
 export const initialState: Workspace = {
-  input: '', synthetic: false, request: { phase: 'idle' }, retryUsed: false, session: null, copy: null,
+  outputLanguage: 'en', input: '', synthetic: false, request: { phase: 'idle' }, retryUsed: false, session: null, copy: null,
 };
 
 type ReviewAction =
@@ -59,6 +61,7 @@ type ReviewAction =
   | { type: 'preview'; show: boolean };
 
 export type Action = ReviewAction
+  | { type: 'outputLanguage'; language: OutputLanguage }
   | { type: 'input'; input: string; synthetic?: boolean }
   | { type: 'start'; requestId: string; retry: boolean }
   | { type: 'success'; requestId: string; analysis: Analysis }
@@ -66,11 +69,11 @@ export type Action = ReviewAction
   | { type: 'manual' | 'newRequest' }
   | { type: 'copy'; value: Workspace['copy'] };
 
-function createSession(sessionId: string, sourceText: string, analysis: Analysis | null): Session {
+function createSession(sessionId: string, sourceText: string, analysis: Analysis | null, outputLanguage: OutputLanguage): Session {
   return {
     schemaVersion: 2, sessionId, messages: [originalMessage(sourceText)],
     messageId: 'm0', revision: 0, proposals: [], reply: emptyReply,
-    analysis, questions: analysis?.questions ?? [], selection: null, inspected: new Set(),
+    analysis, outputLanguage, questions: analysis?.questions.map(q => ({ ...q, outputLanguage })) ?? [], selection: null, inspected: new Set(),
     accepted: new Set(), demoted: new Set(), dismissed: new Set(), editedBySourceId: new Map(), added: [],
     editor: null, preview: false,
   };
@@ -188,21 +191,25 @@ function review(session: Session, action: ReviewAction): Session {
 
 export function reducer(state: Workspace, action: Action): Workspace {
   switch (action.type) {
+    case 'outputLanguage':
+      if (state.request.phase === 'loading' || state.session?.reply.operationId) return state;
+      return { ...state, outputLanguage: action.language,
+        session: state.session && { ...state.session, outputLanguage: action.language } };
     case 'input':
       return { ...state, input: action.input, synthetic: action.synthetic ?? false, request: { phase: 'idle' }, retryUsed: false };
     case 'start':
       return { ...state, request: { phase: 'loading', requestId: action.requestId }, retryUsed: action.retry, copy: null };
     case 'success':
       if (state.request.phase !== 'loading' || state.request.requestId !== action.requestId) return state;
-      return { ...state, request: { phase: 'idle' }, session: createSession(action.requestId, action.analysis.sourceText, action.analysis) };
+      return { ...state, request: { phase: 'idle' }, session: createSession(action.requestId, action.analysis.sourceText, action.analysis, state.outputLanguage) };
     case 'failure':
       if (state.request.phase !== 'loading' || state.request.requestId !== action.requestId) return state;
       return { ...state, request: { phase: 'error', requestId: action.requestId, error: action.error, retryAt: action.retryAt } };
     case 'manual':
       if (state.request.phase !== 'error') return state;
-      return { ...state, request: { phase: 'idle' }, session: createSession(state.request.requestId, state.input, null), copy: null };
+      return { ...state, request: { phase: 'idle' }, session: createSession(state.request.requestId, state.input, null, state.outputLanguage), copy: null };
     case 'newRequest':
-      return initialState;
+      return { ...initialState, outputLanguage: state.outputLanguage };
     case 'copy':
       return { ...state, copy: action.value };
     default: {
@@ -273,7 +280,7 @@ export function sourceLabel(item: Item) {
 export function checklistRows(draft: ReturnType<typeof projectDraft>): string[] {
   // Website pages can arrive as features even when named as concrete deliverables.
   const deliverable = (item: Item) => item.category === 'deliverable'
-    || (item.category === 'feature' && /\bpages?\b/i.test(item.description));
+    || (item.category === 'feature' && /\bpages?\b|पेज|पृष्ठ/i.test(item.description));
   return [
     ...draft.source.filter(deliverable).map((item) => `${singleLine(item.description)} (${sourceLabel(item)})`),
     ...draft.pending.filter(deliverable).map((item) => `${singleLine(item.description)} — Pending source review`),
@@ -286,6 +293,12 @@ export function copyDraft(session: Session): string {
   const draft = projectDraft(session);
   const { source, open, pending, user } = draft;
   const checklist = checklistRows(draft);
+  // Keep quoted client text separate from interpretation. Escape embedded line breaks in plain text.
+  const quotes = source.flatMap(item => item.evidence.map(e => {
+    const label = e.messageId === 'm0' ? 'Request' : 'Reply ' + e.messageId.slice(1);
+    const literal = JSON.stringify(e.quote).replaceAll('\u2028', '\\u2028').replaceAll('\u2029', '\\u2029');
+    return label + ' · ' + singleLine(item.description) + ' — ' + literal;
+  }));
   return [
     'Working draft — client confirmation still needed',
     !session.analysis && 'Manual draft — no AI analysis performed.',
@@ -293,17 +306,25 @@ export function copyDraft(session: Session): string {
     ['', 'Pending source review', pending.length ? list(pending.map((item) => `${singleLine(item.description)} — Pending source review`)) : 'No source claims are awaiting review.'].join('\n'),
     ['', 'To be confirmed', open.length ? list(open.map(placeholder)) : 'No open decisions are listed.'].join('\n'),
     user.length > 0 && ['', 'User wording', list(user.map(userLabel))].join('\n'),
+    quotes.length > 0 && ['', 'Original wording for accepted claims', list(quotes)].join('\n'),
     ['', 'Deliverables checklist', checklist.length ? list(checklist) : 'No deliverables are listed.'].join('\n'),
     session.dismissed.size > 0 && `\nExcluded by reviewer as immaterial or duplicate, not answered by client: ${session.dismissed.size}`,
   ].filter(Boolean).join('\n');
 }
 
 export function copyQuestions(session: Session): string {
-  const questions = activeQuestions(session).map((q) => singleLine(q.text)).filter(Boolean);
+  const active = activeQuestions(session).filter(q => q.text.trim());
+  const questions = active.map(q => singleLine(q.text));
+  const language = active[0]?.outputLanguage;
   if (!questions.length) return '';
+  const [heading, greeting, thanks] = language === 'hi'
+    ? ['क्लाइंट के लिए सवाल', 'नमस्ते, कृपया इन सवालों के जवाब दें।', 'धन्यवाद!']
+    : language === 'hi-Latn'
+      ? ['Client ke liye sawaal', 'Namaste, kripya in sawaalon ke jawaab dein.', 'Dhanyavaad!']
+      : ['Draft client questions', 'Hi, could you clarify a few details about the request?', 'Thanks!'];
   return [
-    'Draft client questions', '', 'Hi, could you clarify a few details about the request?', '',
-    ...questions.map((text, index) => `${index + 1}. ${text}`), '', 'Thanks!',
+    heading, '', greeting, '',
+    ...questions.map((text, index) => `${index + 1}. ${text}`), '', thanks,
   ].join('\n');
 }
 

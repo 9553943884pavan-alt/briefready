@@ -11,6 +11,7 @@ export const CATEGORIES = {
 };
 
 export type Category = keyof typeof CATEGORIES;
+export type OutputLanguage = 'en' | 'hi' | 'hi-Latn';
 export type SourceMessage = Readonly<{ messageId: string; kind: 'request' | 'reply'; ordinal: number; text: string }>;
 export const originalMessage = (text: string): SourceMessage =>
   Object.freeze({ messageId: 'm0', kind: 'request', ordinal: 0, text });
@@ -27,6 +28,7 @@ export type Item = {
   impact: string | null;
 };
 export type Question = {
+  outputLanguage?: OutputLanguage;
   questionId: string;
   text: string;
   itemIds: string[];
@@ -57,6 +59,8 @@ export function evidenceShape(value: unknown): value is Evidence {
     && natural(value.span.start) && natural(value.span.end);
 }
 
+const graphemes = typeof Intl.Segmenter === 'function' ? new Intl.Segmenter('hi', { granularity: 'grapheme' }) : null;
+
 export function validEvidence(message: SourceMessage, evidence: Evidence): boolean {
   if (evidence.messageId !== message.messageId) return false;
   const sourceText = message.text;
@@ -66,6 +70,13 @@ export function validEvidence(message: SourceMessage, evidence: Evidence): boole
 
   // Compare the occurrence's UTF-16 position with the validated code-point position.
   const target = points.slice(0, start).join('').length;
+  // Segmenter indexes UTF-16. Never expand a quote to include extra client wording.
+  if (/[^\x00-\x7f]/.test(sourceText)) {
+    const segments = graphemes?.segment(sourceText);
+    const limit = target + quote.length;
+    if (segments?.containing(target)?.index !== target
+      || (limit < sourceText.length && segments.containing(limit)?.index !== limit)) return false;
+  }
   let position = sourceText.indexOf(quote);
   for (let ordinal = 0; position !== -1; ordinal += 1) {
     if (ordinal === occurrence) return position === target;
@@ -173,8 +184,8 @@ export function analysisEndpoint(baseUrl: string | undefined, path = 'analyze'):
   return `${(baseUrl ?? '').trim().replace(/\/+$/, '')}/${path}`;
 }
 
-export async function analyzeRequest(requestText: string): Promise<Analysis> {
-  return readAnalysis(await postAnalysis('analyze', { requestText }), requestText);
+export async function analyzeRequest(requestText: string, outputLanguage: OutputLanguage = 'en'): Promise<Analysis> {
+  return readAnalysis(await postAnalysis('analyze', { requestText, outputLanguage }), requestText);
 }
 
 export async function postAnalysis(path: 'analyze' | 'reconcile', body: object): Promise<unknown> {

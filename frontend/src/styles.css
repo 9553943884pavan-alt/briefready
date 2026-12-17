@@ -13,8 +13,9 @@
   --error: #a1262f;
   --source-mark: #d8f2e9;
   --focus: #0b63ce;
-  --sans: Inter, Arial, sans-serif;
-  --serif: 'Source Serif 4', Georgia, serif;
+  --devanagari: 'Noto Sans Devanagari', 'Nirmala UI', 'Kohinoor Devanagari', Mangal;
+  --sans: Inter, Arial, var(--devanagari), sans-serif;
+  --serif: 'Source Serif 4', Georgia, var(--devanagari), serif;
   --panel-radius: 14px;
   --control-radius: 10px;
   color: var(--ink);
@@ -56,6 +57,11 @@ details > summary { color: var(--brand); min-height: 24px; font-weight: 600; }
 .entry-label { margin-bottom: 12px; font-weight: 700; }
 .entry-meta { font-size: .875rem; color: var(--muted); margin-top: 8px; font-variant-numeric: tabular-nums; }
 .entry-actions { margin-top: 20px; }
+.language-choice { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; flex-wrap: wrap; margin-top: 14px; }
+.language-choice > div { flex: 1 1 16rem; }
+.language-choice label { font-size: .9375rem; font-weight: 650; }
+.language-choice p { color: var(--muted); font-size: .875rem; }
+.language-choice select { flex: 0 1 12rem; max-width: 100%; min-height: 44px; }
 .privacy { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--border); font-size: .875rem; color: var(--muted); }
 
 textarea, select { color: var(--ink); background: var(--surface); border: 1px solid var(--control-border); border-radius: var(--control-radius); }
@@ -231,6 +237,7 @@ select { padding: 8px 12px; min-height: 40px; }
   .entry-intro h1 { font-size: clamp(2.35rem, 10vw, 3.2rem); }
   .entry-form, .review-section { padding: 18px; }
   .entry-actions .button { width: 100%; }
+  .language-choice select { flex-basis: 100%; }
   .entry-features { grid-template-columns: 1fr; gap: 18px; margin-top: 32px; }
   .entry-features article { padding-left: 16px; }
 }

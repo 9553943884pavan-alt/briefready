@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import type { Dispatch, RefObject } from 'react';
 import { CATEGORIES } from './analysis.ts';
 import type { Category, Item, Question } from './analysis.ts';
@@ -49,6 +49,8 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
   const related = new Map(segments.flatMap(({ start, ranges }) => selectedEvidence && start >= selectedEvidence.span.start
     && start < selectedEvidence.span.end ? ranges.map(({ item }) => [item.itemId, item] as const) : []));
   if (selectedItem) related.delete(selectedItem.itemId);
+  // One mark keeps Devanagari conjuncts intact when other evidence overlaps.
+  const points = selectedEvidence && message ? Array.from(message.text) : null;
 
   useEffect(() => {
     if (!selection) return;
@@ -73,14 +75,12 @@ function SourcePane({ session, dispatch }: { session: Session; dispatch: Dispatc
         ? <>Inspect a quote to highlight its exact wording here.</>
         : 'Your original request stays here while you write a manual draft.'}</p>}
       <div className="source-scroll">
-        <div className="source-text">{segments.map(({ start, text, ranges }) => {
-          const active = Boolean(selectedEvidence && start >= selectedEvidence.span.start && start < selectedEvidence.span.end);
-          const first = active && start === selectedEvidence?.span.start;
-          const linkedIds = ranges.map(({ item }) => recordLink(item.itemId)).join(' ');
-          return active ? <mark key={start} ref={first ? markRef : undefined} tabIndex={first ? -1 : undefined}
-            aria-describedby={first ? 'selected-source-label' : undefined} data-linked-records={linkedIds}>{text}</mark>
-            : <Fragment key={start}>{text}</Fragment>;
-        })}</div>
+        <div className="source-text">{points && selectedEvidence && selectedItem ? <>
+          {points.slice(0, selectedEvidence.span.start).join('')}
+          <mark ref={markRef} tabIndex={-1} aria-describedby="selected-source-label"
+            data-linked-records={[selectedItem.itemId, ...related.keys()].map(recordLink).join(' ')}>{selectedEvidence.quote}</mark>
+          {points.slice(selectedEvidence.span.end).join('')}
+        </> : message?.text}</div>
       </div>
       {!selection && multiple && <details className="technical">
         <summary>Linked records</summary>
@@ -155,7 +155,7 @@ function Requirement({ item, session, dispatch, questions }: { item: Item; sessi
     </div>)}
     {!confirmed && item.impact && <p className="impact">{item.impact}</p>}
     {questionsForItem.length > 0 && <ul className="related-questions">{questionsForItem.map((q) => (
-      <li key={q.questionId}><JumpLink id={questionId(q.questionId)}>{q.text.trim() || 'Untitled question'}</JumpLink></li>
+      <li key={q.questionId} lang={q.outputLanguage}><JumpLink id={questionId(q.questionId)}>{q.text.trim() || 'Untitled question'}</JumpLink></li>
     ))}</ul>}
     {!dispute && session.demoted.has(item.itemId) && <button className="text-button" onClick={() => {
       dispatch({ type: 'restoreDemotion', itemId: item.itemId });
@@ -179,8 +179,9 @@ function QuestionQueue({ session, dispatch }: { session: Session; dispatch: Disp
         const linkedItems = session.analysis?.items.filter((item) => q.itemIds.includes(item.itemId) && !session.dismissed.has(item.itemId)) ?? [];
         return <article className="record" key={q.questionId} id={questionId(q.questionId)} tabIndex={-1}>
           <label className="eyebrow" htmlFor={`text-${q.questionId}`}>{index === 0 ? 'Ask first' : `Question ${index + 1}`}</label>
-          <textarea rows={2} id={`text-${q.questionId}`} value={q.text} onChange={(event) => dispatch({ type: 'questionText', id: q.questionId, text: event.target.value })} />
-          <p className="impact">{q.impactReason}</p>
+          <textarea rows={2} id={`text-${q.questionId}`} lang={q.outputLanguage} value={q.text}
+            onChange={(event) => dispatch({ type: 'questionText', id: q.questionId, text: event.target.value })} />
+          <p className="impact" lang={q.outputLanguage}>{q.impactReason}</p>
           <ul className="related-questions">{linkedItems.map((item) => <li key={item.itemId}><JumpLink id={rowId(item.itemId)}>{item.description}</JumpLink></li>)}</ul>
           <div className="button-row">
             <button className="button secondary small" disabled={index === 0} aria-label={`Move question ${index + 1} up`} onClick={() => dispatch({ type: 'questionMove', id: q.questionId, direction: -1 })}>Move up</button>
@@ -293,7 +294,7 @@ function Handoff({ session, copy, dispatch }: { session: Session; copy: Workspac
   const current = copy && copy.text === (copy.kind === 'draft' ? draftText : questionText) ? copy : null;
   return <section className="panel review-section handoff" aria-labelledby="handoff">
     <div className="panel-heading"><h2 id="handoff" tabIndex={-1}>Safe handoff</h2></div>
-    <p className="subtle">Your final check: preview the exact text, including open decisions and your own wording, before copying.</p>
+    <p className="subtle">Preview the draft, open decisions and your own wording before copying. Accepted claims include exact client quotes in their original language. Check them for private details before sharing.</p>
     <button className="button primary" aria-expanded={session.preview} aria-controls="exact-preview" onClick={() => {
       dispatch({ type: 'preview', show: !session.preview });
       if (!session.preview) requestAnimationFrame(() => jumpTo('draft-preview-label'));

@@ -1,4 +1,4 @@
-"""Recognize exact page totals in a bounded set of English request clauses."""
+"""Recognize explicit totals in a bounded set of English and Hindi clauses."""
 
 import re
 from collections import Counter
@@ -8,47 +8,53 @@ from .schemas import Item
 
 COUNT_WORDS = {
     word: count
-    for count, word in enumerate(
+    for count, words in enumerate(
         (
-            "zero",
-            "one",
-            "two",
-            "three",
-            "four",
-            "five",
-            "six",
-            "seven",
-            "eight",
-            "nine",
-            "ten",
+            "zero शून्य",
+            "one एक ek",
+            "two दो do",
+            "three तीन teen",
+            "four चार chaar char",
+            "five पाँच पांच paanch panch",
+            "six छह छः chhe",
+            "seven सात saat",
+            "eight आठ aath",
+            "nine नौ nau",
+            "ten दस das",
         )
     )
+    for word in words.split()
 }
-COUNT_TOKEN = rf"(?<![\d.,])[0-9]{{1,6}}|{'|'.join(COUNT_WORDS)}"
-PAGE_COUNT = re.compile(rf"\b({COUNT_TOKEN})[ -]+pages?\b", re.IGNORECASE)
+# The English verb "do" is a number only with an adjacent Hindi cue.
+DO_AS_TWO = r"do(?=[ -]+(?:पेज|pages?\s+(?:ki|ka|ke|chahiye|hain)\b))"
+NUMBER_WORDS = "|".join(word for word in COUNT_WORDS if word != "do")
+COUNT_TOKEN = rf"(?<![\d.,])[0-9०-९]{{1,6}}|{DO_AS_TWO}|{NUMBER_WORDS}"
+PAGE_COUNT = re.compile(rf"\b({COUNT_TOKEN})[ -]+(?:pages?|पेज)\b", re.IGNORECASE)
 QUALIFIED_TOTAL = re.compile(
     r"\b(?:or|at least|at most|up to|minimum|maximum|roughly|about|between|another|additional|extra|separate|second)\b",
     re.IGNORECASE,
 )
 NEGATION = re.compile(
-    r"\b(?:no|not|never|without|exclude[sd]?|omit(?:ted)?|skip(?:ped)?|cannot|can['’]t|don['’]t)\b",
+    r"\b(?:no|not|never|without|exclude[sd]?|omit(?:ted)?|skip(?:ped)?|cannot|can['’]t|don['’]t|nahi+n?|nhi|mat(?= karo| karen| lagao| rakh)|बिना|मत|नहीं|नही)(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
 CONDITION = re.compile(
-    r"\b(?:if|unless|provided that|subject to|only after|depends on|maybe|might|optionally)\b",
+    r"\b(?:if|unless|provided that|subject to|only after|depends on|maybe|might|optionally|agar|shayad|shaayad|अगर|यदि|शायद)(?![\w\u0900-\u0963])",
     re.IGNORECASE,
 )
 SITE_MODIFIERS = r"modern|clean|simple|polished|professional|premium|user-friendly"
 CONDITIONAL_HEADING = re.compile(
-    r"^[ \t]*(?:if|unless|provided that|subject to|only after)\b.+:\s*$", re.IGNORECASE
+    r"^[ \t]*(?:if|unless|provided that|subject to|only after|agar|अगर|यदि)(?:\s+).+:\s*$",
+    re.IGNORECASE,
 )
 BULLET = re.compile(r"^\s*(?:[-*•]|[0-9]+[.)])\s+")
 INDEPENDENT_REQUEST = re.compile(
-    r"(?:,|\band\b)\s+(?=(?:add|include|build|design|provide|use|enable|do not)\b)",
+    r"(?:,|\band\b)\s+(?=(?:add|include|build|design|provide|use|enable|do not)\b)"
+    r"|(?:(?<=\bchahiye)|(?<=चाहिए)),\s+",
     re.IGNORECASE,
 )
-CLAUSE = re.compile(r"(?:[^.!?;\r\n]|(?<=\d)\.(?=\d))+")
-CLAUSE_BOUNDARY = re.compile(r"[.!?;\r\n]")
+CLAUSE = re.compile(r"(?:[^.!?;।॥\r\n]|(?<=\d)\.(?=\d))+")
+CLAUSE_BOUNDARY = re.compile(r"[.!?;।॥\r\n]")
 SITE = r"(?:website|site)\b"
 SITE_WORD = re.compile(rf"\b{SITE}", re.IGNORECASE)
 REQUEST = r"(?:please\s+)?(?:(?:(?:i|we)\s+)?(?:build|design|create|develop|deliver|need|want|make it)\s+)?"
@@ -68,7 +74,7 @@ COUNT_AFTER_SITE = re.compile(
 )
 BARE_COUNT = re.compile(
     rf"^{REQUEST}(?:(?:use|make it|make that|change it to|change that to)\s+)?"
-    rf"(?P<count>{COUNT_TOKEN})[ -]+pages?(?:\s+(?:in total|total|please|for it))?$",
+    rf"(?P<count>{COUNT_TOKEN})[ -]+(?:pages?|पेज)(?:\s+(?:in total|total|please|for it|चाहिए|chahiye))?$",
     re.IGNORECASE,
 )
 REPORTED_COUNT = re.compile(
@@ -77,7 +83,7 @@ REPORTED_COUNT = re.compile(
     re.IGNORECASE,
 )
 CORRECTION = re.compile(
-    r"^(?:actually|correction|on second thought|instead|make that|change that to)\b[\s,:-]*",
+    r"^(?:actually|correction|on second thought|instead|make that|change that to|सुधार|sudhaar|sudhar)\b[\s,:-]*",
     re.IGNORECASE,
 )
 DEICTIC_CORRECTION = re.compile(r"^(?:make it|change it to)\s+", re.IGNORECASE)

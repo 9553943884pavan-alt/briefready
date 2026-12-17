@@ -1,0 +1,23 @@
+[
+  {
+    "id": "en-hi",
+    "outputLanguage": "en",
+    "requestText": "Please build a modern three-page website with Home and Contact. We need it ASAP. I'll send the copy.",
+    "reply": "📌 तीसरा पेज About रखो। वेबसाइट २२ दिसंबर २०२६ तक लॉन्च करें।",
+    "expectation": "Propose About and launch by 22 December 2026 separately. Modern design stays open."
+  },
+  {
+    "id": "hi-en",
+    "outputLanguage": "hi",
+    "requestText": "तीन पेज की वेबसाइट चाहिए। होम और संपर्क रखें।\nपेमेंट गेटवे नहीं चाहिए। सामग्री मैं भेजूँगा। वेबसाइट जल्दी चाहिए।",
+    "reply": "Use About for the third page. Launch before 28 December 2026.",
+    "expectation": "Keep the payment gateway excluded, the client responsible for content and the deadline open until review. Propose About and strictly before 28 December, in Hindi."
+  },
+  {
+    "id": "mixed",
+    "outputLanguage": "hi-Latn",
+    "requestText": "Teen pages ki website chahiye: Home, About aur Contact. Payment gateway nahi chahiye. Copy main bhejunga. Launch jaldi chahiye.",
+    "reply": "वेबसाइट में ५ पेज चाहिए। Launch 24 December 2026 se pehle karo.",
+    "expectation": "Three versus five pages is disputed, with no explicit replacement. Propose launch before 24 December. Keep the payment exclusion and client copy responsibility."
+  }
+]

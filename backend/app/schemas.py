@@ -15,6 +15,7 @@ ImpactArea = Literal[
     "deliverable", "responsibility", "scope", "schedule", "acceptance", "other"
 ]
 Status = Literal["Confirmed", "Unclear", "Missing"]
+OutputLanguage = Literal["en", "hi", "hi-Latn"]
 
 
 def require_visible_text(value: str) -> str:
@@ -35,6 +36,7 @@ class StrictRecord(BaseModel):
 
 class AnalysisRequest(StrictRecord):
     requestText: str
+    outputLanguage: OutputLanguage = "en"
 
 
 class ModelEvidence(StrictRecord):
@@ -149,6 +151,7 @@ class Target(StrictRecord):
 
 
 class ReconcileRequest(StrictRecord):
+    outputLanguage: OutputLanguage = "en"
     operationId: Annotated[str, Field(pattern=r"^[0-9-]{1,64}$")]
     baseRevision: Annotated[int, Field(ge=0)]
     reply: Reply

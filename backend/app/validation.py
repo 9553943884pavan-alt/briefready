@@ -33,6 +33,7 @@ from .schemas import (
     ModelProposal,
     ModelQuestion,
     ModelReplyCandidate,
+    OutputLanguage,
     Proposal,
     Question,
     ReconcileRequest,
@@ -45,6 +46,10 @@ from .schemas import (
 )
 
 MAX_QUESTIONS = 5
+HINDI_SITE_REQUEST = re.compile(
+    rf"^(?P<total>{COUNT_TOKEN})[ -]+(?:पेज|pages?) (?:की|ki) (?:वेबसाइट|website) (?:चाहिए|chahiye)(?=[:।.!]|$)",
+    re.IGNORECASE,
+)
 PAGE_LIST_INTRO = re.compile(
     rf"\b(?:(?<![0-9.,])(?:{COUNT_TOKEN})[ -]+page[ \t]+(?:website|site)"
     r"[ \t]+(?:with|including|containing)|"
@@ -55,13 +60,14 @@ PAGE_LIST_INTRO = re.compile(
 PAGE_NAME_SEPARATOR = re.compile(
     r",[ \t]*(?:and[ \t]+)?|[ \t]+(?:and|&)[ \t]+", re.IGNORECASE
 )
-PAGE_WORD = re.compile(r"\b(?:web)?pages?\b", re.IGNORECASE)
+PAGE_WORD = re.compile(r"\b(?:(?:web)?pages?|पेज)\b", re.IGNORECASE)
 PAGE_NAME_SUFFIX = re.compile(r"[ \t]+pages?$", re.IGNORECASE)
 PAGE_OR_SITE = re.compile(r"\b(?:pages?|(?:web)?sites?)\b", re.IGNORECASE)
 OPEN_PAGE_CUE = re.compile(
     r"\b(?:which|what|name[ds]?|naming|identit(?:y|ies)|list|remain\w*|other|additional|"
     r"missing|unnamed|unspecified|another|last|final|titles?|first|second|third|fourth|fifth|sixth|seventh|"
-    r"eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th))\b",
+    r"eighth|ninth|tenth|[0-9]+(?:st|nd|rd|th)|teesra|tisra|baaki|baki|naam)\b"
+    r"|तीसर|बाकी|शेष|नाम|अनिर्दिष्ट",
     re.IGNORECASE,
 )
 VAGUE_DATE_WORDS = (
@@ -90,9 +96,18 @@ GENERAL_DEADLINE = re.compile(
     r"^(?:when (?:is it due|do you need it)|what is (?:the )?(?:due date|deadline))$"
 )
 REPLACEMENT = re.compile(
-    r"\b(?:instead|replace|change|revise|move|switch|supersede|disregard|rather than)\b",
+    r"\b(?:instead|replace|change|revise|move|switch|supersede|disregard|rather than|ki jagah|ke badle)\b|की जगह|के बजाय|के बदले",
     re.IGNORECASE,
 )
+EARLY = re.compile(r"\b(?:jaldi|jald|जल्दी|जल्द)(?![\w\u0900-\u0963])", re.IGNORECASE)
+BEFORE = re.compile(r"\b(?:before|pehle|pahle|पहले)(?![\w\u0900-\u0963])", re.IGNORECASE)
+
+
+def uncertain_deadline(context: str, description: str) -> bool:
+    return bool(
+        (EARLY.search(context) and not any(c.isdecimal() for c in context))
+        or (BEFORE.search(context) and not BEFORE.search(description))
+    )
 
 
 def evidence_span(source: str, evidence: ModelEvidence) -> Span:
@@ -121,9 +136,29 @@ def locate_evidence(source: str, raw_evidence: object) -> Evidence:
 def check_reply_target(
     candidate: ModelProposal, targets: dict[str, Target], source: str, span: Span
 ) -> None:
+    context = qualifier_context(source, span.start, span.end, scope_negation=True)
+    uncertain = (
+        CONDITION.search(context)
+        or not page_counts(candidate.description).issubset(
+            page_counts(candidate.evidence.quote)
+        )
+        or (
+            NEGATION.search(context)
+            and not (
+                NEGATION.search(candidate.evidence.quote)
+                and NEGATION.search(candidate.description)
+            )
+        )
+        or (
+            candidate.category == "date"
+            and uncertain_deadline(context, candidate.description)
+        )
+    )
     if candidate.relation in {"new", "unrelated"}:
         if candidate.targetItemId is not None:
             raise ValueError("Unexpected target")
+        if candidate.relation == "new" and uncertain:
+            raise ValueError("Unresolved qualifier in an additional requirement")
         return
     target = targets.get(candidate.targetItemId or "")
     if target is None:
@@ -131,10 +166,7 @@ def check_reply_target(
     if candidate.relation in {"partial", "unanswered"}:
         return
 
-    context = qualifier_context(source, span.start, span.end, scope_negation=True)
-    if CONDITION.search(context) or (
-        NEGATION.search(context) and not NEGATION.search(candidate.evidence.quote)
-    ):
+    if uncertain:
         candidate.relation = "partial"
     elif (candidate.relation == "answer" and target.status == "Confirmed") or (
         candidate.relation == "correction"
@@ -228,8 +260,48 @@ def all_names_have_page_records(
     return True
 
 
+def retain_explicit_site_total(
+    source: str, items: list[Item], language: OutputLanguage
+) -> None:
+    """Recover a single literal opening total when the model lists only parts."""
+    match = HINDI_SITE_REQUEST.match(source)
+    if not match or len(PAGE_COUNT.findall(source)) != 1:
+        return
+    clause = CLAUSE_BOUNDARY.split(source, maxsplit=1)[0]
+    if (
+        CONDITION.search(clause)
+        or NEGATION.search(clause)
+        or REPLACEMENT.search(source)
+    ):
+        return
+    if any(
+        page_counts(item.description)
+        or any(entry.span.start < match.end("total") for entry in item.evidence)
+        for item in items
+    ):
+        return
+    total = count_value(match["total"])
+    description = {
+        "en": f"{total}-page website",
+        "hi": f"{total} पेज की वेबसाइट",
+        "hi-Latn": f"{total} pages ki website",
+    }
+    items.append(
+        Item(
+            itemId=f"i{max((int(item.itemId[1:]) for item in items), default=0) + 1}",
+            description=description[language],
+            category="deliverable",
+            status="Confirmed",
+            impact=None,
+            evidence=[
+                locate_evidence(source, {"quote": match.group(), "occurrence": 0})
+            ],
+        )
+    )
+
+
 def add_incomplete_page_list_gap(
-    source: str, items: list[Item], questions: list[Question]
+    source: str, items: list[Item], questions: list[Question], language: OutputLanguage
 ) -> None:
     totals = list(PAGE_COUNT.finditer(source))
     intro = PAGE_LIST_INTRO.search(source)
@@ -292,11 +364,21 @@ def add_incomplete_page_list_gap(
 
     item_id = f"i{max(int(item.itemId[1:]) for item in items) + 1}"
     remaining = "page" if total - len(names) == 1 else "pages"
+    description = f"Identity of the remaining {remaining}"
+    prompt = f"What should the remaining {remaining} be?"
     impact = "The stated page total exceeds the number of pages named in the list."
+    if language == "hi":
+        description = "बाकी पेज के नाम"
+        prompt = "बाकी पेज के नाम क्या हैं?"
+        impact = "सूची में कुल संख्या से कम पेज के नाम दिए गए हैं।"
+    elif language == "hi-Latn":
+        description = "Baaki pages ke naam"
+        prompt = "Baaki pages ke naam kya hain?"
+        impact = "List mein kul sankhya se kam pages ke naam diye gaye hain."
     items.append(
         Item(
             itemId=item_id,
-            description=f"Identity of the remaining {remaining}",
+            description=description,
             category="deliverable",
             status="Missing",
             evidence=[],
@@ -306,7 +388,7 @@ def add_incomplete_page_list_gap(
     questions.append(
         Question(
             questionId="q0",
-            text=f"What should the remaining {remaining} be?",
+            text=prompt,
             itemIds=[item_id],
             impactArea="deliverable",
             impactReason=impact,
@@ -319,6 +401,22 @@ def review_qualifiers(source: str, item: Item, warnings: list[str]) -> None:
     if item.status != "Confirmed":
         return
     quotes = "\n".join(evidence.quote for evidence in item.evidence)
+    # A short quote may omit "not". Add the full exclusion only when it is
+    # literally present once and encloses the verified quote in this message.
+    if NEGATION.search(item.description) and not NEGATION.search(quotes):
+        start = source.find(item.description)
+        if (
+            start >= 0
+            and start == source.rfind(item.description)
+            and any(
+                start <= e.span.start and e.span.end <= start + len(item.description)
+                for e in item.evidence
+            )
+        ):
+            item.evidence.append(
+                locate_evidence(source, {"quote": item.description, "occurrence": 0})
+            )
+            quotes += "\n" + item.description
     # A short quote can omit a condition or exclusion elsewhere in its clause.
     context = "\n".join(
         qualifier_context(source, evidence.span.start, evidence.span.end)
@@ -333,7 +431,7 @@ def review_qualifiers(source: str, item: Item, warnings: list[str]) -> None:
         warnings.append(
             f"{item.itemId} needs review because its page count or precedence is uncertain."
         )
-    elif not NEGATION.search(item.description) and any(
+    elif not (NEGATION.search(item.description) and NEGATION.search(quotes)) and any(
         NEGATION.search(
             qualifier_context(
                 source, entry.span.start, entry.span.end, scope_negation=True
@@ -365,9 +463,12 @@ def review_qualifiers(source: str, item: Item, warnings: list[str]) -> None:
         warnings.append(
             f"{item.itemId} needs review because its wording may omit a limit or alternative."
         )
-    elif item.category == "date" and all(
-        VAGUE_DATE.fullmatch(evidence.quote.strip(" \t.!"))
-        for evidence in item.evidence
+    elif item.category == "date" and (
+        uncertain_deadline(context, item.description)
+        or all(
+            VAGUE_DATE.fullmatch(evidence.quote.strip(" \t.!।"))
+            for evidence in item.evidence
+        )
     ):
         item.status = "Unclear"
         item.impact = item.impact or "The wording leaves the delivery date open."
@@ -481,6 +582,7 @@ def reconcile_page_totals(
     groups: dict[str | None, list[tuple[int, PageTotal]]],
     items: dict[int, Item],
     warnings: list[str],
+    language: OutputLanguage,
 ) -> tuple[dict[int, int], list[Question]]:
     """Apply explicit revisions before linking totals that may both be current."""
     redirects: dict[int, int] = {}
@@ -502,7 +604,7 @@ def reconcile_page_totals(
                 "The deliverables for some page totals could not be identified."
             )
         else:
-            questions.append(page_conflict_question(entity, active, warnings))
+            questions.append(page_conflict_question(entity, active, warnings, language))
     return redirects, questions
 
 
@@ -553,23 +655,33 @@ def apply_page_corrections(
 
 
 def page_conflict_question(
-    entity: str, conflicting: list[tuple[Item, PageTotal]], warnings: list[str]
+    entity: str,
+    conflicting: list[tuple[Item, PageTotal]],
+    warnings: list[str],
+    language: OutputLanguage,
 ) -> Question:
     """Link unequal counts and give the reviewer an impact-linked question."""
     for (item, total), (other, other_total) in combinations(conflicting, 2):
         if total.value != other_total.value:
             link_conflict(item, other)
     impact = "The page count changes the deliverable list and estimate."
+    prompt = (
+        f"What is the final page count for the {entity} website?"
+        if entity
+        else "What is the final page count?"
+    )
+    if language == "hi":
+        prompt = f"{entity} वेबसाइट के लिए कुल कितने पेज चाहिए?".lstrip()
+        impact = "पेज की संख्या से काम और अनुमान बदलेंगे।"
+    elif language == "hi-Latn":
+        prompt = f"{entity} website ke liye kul kitne pages chahiye?".lstrip()
+        impact = "Pages ki sankhya se kaam aur estimate badlenge."
     for item, _ in conflicting:
         item.impact = item.impact or impact
     warnings.append("Different page totals need review for the same scope.")
     return Question(
         questionId="q0",
-        text=(
-            f"What is the final page count for the {entity} website?"
-            if entity
-            else "What is the final page count?"
-        ),
+        text=prompt,
         itemIds=[item.itemId for item, _ in conflicting],
         impactArea="deliverable",
         impactReason=impact,
@@ -648,7 +760,10 @@ def validate_questions(
                 f"Proposed question {index} was omitted because its fields were invalid."
             )
             continue
-        normalized = " ".join(re.findall(r"\w+", proposed.text.casefold()))
+        # Python's \w alone drops Hindi vowel signs, collapsing distinct questions.
+        normalized = " ".join(
+            re.findall(r"[\w\u0900-\u0963]+", proposed.text.casefold())
+        )
         if not normalized:
             warnings.append(
                 f"Proposed question {index} was omitted because it contained no words."
@@ -763,7 +878,11 @@ def initial_view(items: list[Item]) -> View:
 
 
 def validate_analysis(
-    source: str, model_output: str, *, token_limit_reached: bool = False
+    source: str,
+    model_output: str,
+    *,
+    token_limit_reached: bool = False,
+    language: OutputLanguage = "en",
 ) -> AnalysisResponse:
     try:
         envelope = ModelEnvelopeCandidate.model_validate_json(model_output)
@@ -781,7 +900,9 @@ def validate_analysis(
             "The analysis reached its output limit. Some requirements or questions may be missing."
         )
     page_groups = group_page_total_proposals(source, items)
-    redirects, page_questions = reconcile_page_totals(page_groups, items, warnings)
+    redirects, page_questions = reconcile_page_totals(
+        page_groups, items, warnings, language
+    )
     named_scopes = {
         ref: entity
         for entity, totals in page_groups.items()
@@ -797,7 +918,8 @@ def validate_analysis(
         ):
             questions.append(question)
     item_list = list(items.values())
-    add_incomplete_page_list_gap(source, item_list, questions)
+    retain_explicit_site_total(source, item_list, language)
+    add_incomplete_page_list_gap(source, item_list, questions, language)
     review_embedded_qualifiers(source, item_list, warnings)
     questions = prioritize_questions(questions, item_list, warnings)
     return AnalysisResponse(

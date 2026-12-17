@@ -1,9 +1,10 @@
 import { category, evidenceShape, nonblank, object, postAnalysis, validEvidence } from './analysis.ts';
-import type { Item, Question, SourceMessage } from './analysis.ts';
+import type { Item, OutputLanguage, Question, SourceMessage } from './analysis.ts';
 import type { Action, Session } from './workspace.ts';
 
 const relations = ['answer', 'partial', 'unanswered', 'new', 'conflict', 'correction', 'unrelated'] as const;
 export type Proposal = {
+  outputLanguage: OutputLanguage;
   itemId: string;
   targetItemId: string | null;
   relation: typeof relations[number];
@@ -63,7 +64,7 @@ export async function submitReply(session: Session, dispatch: (action: Action) =
   dispatch({ type: 'replyStart', operationId });
   try {
     const payload = await postAnalysis('reconcile', {
-      operationId, baseRevision: session.revision, targets: replyTargets(session),
+      operationId, outputLanguage: session.outputLanguage, baseRevision: session.revision, targets: replyTargets(session),
       reply: { messageId: 'm' + session.messages.length, text: session.reply.text },
     });
     dispatch({ type: 'replyResult', operationId, payload });
@@ -96,7 +97,7 @@ function receive(session: Session, payload: unknown): Session {
     if (relation === 'new' || relation === 'unrelated' ? row.targetItemId !== null : !target) continue;
     const itemId = message.messageId + '-i' + (proposals.length + 1);
     if (session.analysis.items.some(i => i.itemId === itemId)) return invalid;
-    const proposal: Proposal = { itemId, targetItemId: target?.itemId ?? null, disposition: 'pending',
+    const proposal: Proposal = { itemId, outputLanguage: session.outputLanguage, targetItemId: target?.itemId ?? null, disposition: 'pending',
       relation: relation === 'answer' && target?.status === 'Confirmed' ? 'conflict' : relation };
     if (proposals.some((p, index) => p.targetItemId === proposal.targetItemId && candidates[index].description === row.description)) continue;
     proposals.push(proposal);
@@ -104,7 +105,12 @@ function receive(session: Session, payload: unknown): Session {
       status: ['partial', 'unrelated', 'unanswered'].includes(relation) ? 'Unclear' : 'Confirmed',
       origin: 'Source', reviewState: 'Needs review', evidence: [row.evidence], conflictsWith: [], impact: row.impact });
     if (target && replacement(proposal) && !questions.some(q => q.itemIds.includes(target.itemId) && !q.questionId.startsWith('dispute-'))) {
-      questions.push(questionFor(target.itemId, 'Which should apply — “' + target.description + '” or “' + row.description + '”?', row.impact, 'dispute-' + itemId));
+      const question = session.outputLanguage === 'hi'
+        ? `किसे मानें — “${target.description}” या “${row.description}”?`
+        : session.outputLanguage === 'hi-Latn'
+          ? `Kise maanein — “${target.description}” ya “${row.description}”?`
+          : `Which should apply — “${target.description}” or “${row.description}”?`;
+      questions.push(questionFor(target.itemId, question, row.impact, session.outputLanguage, 'dispute-' + itemId));
     }
   }
   if (!proposals.length && (payload.proposals.length || payload.analysisStatus === 'partial')) return invalid;
@@ -118,14 +124,24 @@ function receive(session: Session, payload: unknown): Session {
   };
 }
 
-function questionFor(id: string, text: string, impact: string, questionId = 'reply-' + id): Question {
-  return { questionId, text, itemIds: [id], impactArea: 'scope', impactReason: impact, order: 1 };
+function questionFor(id: string, text: string, impact: string, outputLanguage: OutputLanguage, questionId = 'reply-' + id): Question {
+  return { questionId, outputLanguage, text, itemIds: [id], impactArea: 'scope', impactReason: impact, order: 1 };
 }
 
+const counts = [
+  'zero one two three four five six seven eight nine ten',
+  'shunya ek do teen chaar paanch chhe saat aath nau das',
+  'शून्य एक दो तीन चार पाँच छह सात आठ नौ दस',
+].map(words => words.split(' '));
+
 function pageCount(text: string) {
-  const token = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten)[ -]+pages?\b/i.exec(text)?.[1].toLowerCase();
+  // Parse a temporary numeric view only. Source text and offsets remain untouched.
+  const token = text.toLowerCase().match(/(?:^|[^\p{L}\p{M}\p{N}])([\p{L}\p{M}\p{N}]+)[ -]+(?:pages?|पेज|पृष्ठ)(?![\p{L}\p{M}])/u)?.[1];
   if (!token) return null;
-  return Number(token) || 'zero one two three four five six seven eight nine ten'.split(' ').indexOf(token);
+  const digits = token.replace(/[०-९]/g, d => String(d.charCodeAt(0) - 0x966));
+  if (/^\d+$/.test(digits)) return Number(digits);
+  if (['paanch', 'panch', 'पांच'].includes(token)) return 5;
+  return counts.map(words => words.indexOf(token)).find(n => n > 0);
 }
 
 function decide(session: Session, action: Extract<ReplyAction, { type: 'decide' }>): Session {
@@ -153,14 +169,18 @@ function decide(session: Session, action: Extract<ReplyAction, { type: 'decide' 
   const next = { ...session, proposals, accepted };
   if (!target || !replacement(p)) return next;
   const candidate = session.analysis.items.find(i => i.itemId === itemId)!;
-  const before = pageCount(target.description);
-  const after = pageCount(candidate.description);
+  const before = pageCount(target.description) ?? pageCount(target.evidence[0]?.quote ?? '');
+  const after = pageCount(candidate.description) ?? pageCount(candidate.evidence[0].quote);
   if (!before || !after || before === after || session.analysis.items.some(i => i.itemId === itemId + '-gap')) return next;
+  const [description, impact, question] = p.outputLanguage === 'hi'
+    ? [`संशोधित वेबसाइट के ${after} पेज के नाम`, 'पेज की नई सूची की पुष्टि करें।', `वेबसाइट में अब कौन से ${after} पेज चाहिए?`]
+    : p.outputLanguage === 'hi-Latn'
+      ? [`Nayi website ke ${after} page ke naam`, 'Pannon ki nayi list pakki karein.', `Website mein ab kaun se ${after} page chahiye?`]
+      : [`Page names for the revised ${after}-page scope`, 'Confirm the updated list of deliverables.', `Which pages should the revised ${after}-page site include?`];
   const gap: Item = { itemId: itemId + '-gap', category: 'deliverable', status: 'Missing', origin: 'Source',
-    reviewState: 'Needs review', description: 'Page names for the revised ' + after + '-page scope',
-    evidence: [], conflictsWith: [], impact: 'Confirm the updated list of deliverables.' };
+    reviewState: 'Needs review', description, evidence: [], conflictsWith: [], impact };
   return { ...next, analysis: { ...session.analysis, items: [...session.analysis.items, gap] },
-    questions: [...session.questions, questionFor(gap.itemId, 'Which pages should the revised ' + after + '-page site include?', gap.impact!)] };
+    questions: [...session.questions, questionFor(gap.itemId, question, impact, p.outputLanguage)] };
 }
 
 export function reviewReply(session: Session, action: ReplyAction): Session {

@@ -104,7 +104,9 @@ async def analyze(payload: AnalysisRequest, request: Request) -> AnalysisRespons
         ) from None
 
     output, limited = await run_analysis(request, payload)
-    return validate_analysis(source, output, token_limit_reached=limited)
+    return validate_analysis(
+        source, output, token_limit_reached=limited, language=payload.outputLanguage
+    )
 
 
 @app.post("/reconcile", max_body_size=MAX_BODY_BYTES, responses=ERROR_RESPONSES)
